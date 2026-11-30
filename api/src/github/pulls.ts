@@ -55,16 +55,16 @@ export type PullSnapshot = {
 
 const PULL_FIELDS = `
   number title url body isDraft headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt
-  author { login }
+  author { login __typename }
   repository { owner { login } name }
   reviewThreads(first: 100) {
     nodes {
       id isResolved isOutdated path line
-      comments(first: 50) { nodes { id author { login } body createdAt url } }
+      comments(first: 50) { nodes { id author { login __typename } body createdAt url } }
     }
   }
-  comments(last: 50) { nodes { id author { login } body createdAt url } }
-  reviews(last: 30) { nodes { id author { login } body submittedAt url state } }
+  comments(last: 50) { nodes { id author { login __typename } body createdAt url } }
+  reviews(last: 30) { nodes { id author { login __typename } body submittedAt url state } }
   commits(last: 1) {
     nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
       __typename
@@ -74,7 +74,15 @@ const PULL_FIELDS = `
   }
 `;
 
-type Author = { login: string } | null;
+type Author = { login: string; __typename: string } | null;
+
+// GraphQL returns bot logins without the [bot] suffix the REST API and the web UI show
+const authorLogin = (author: Author) =>
+  !author
+    ? "ghost"
+    : author.__typename === "Bot"
+      ? `${author.login}[bot]`
+      : author.login;
 type RawComment = {
   id: string;
   author: Author;
@@ -149,7 +157,7 @@ type RawPull = {
 
 const comment = (c: RawComment): Comment => ({
   id: c.id,
-  author: c.author?.login ?? "ghost",
+  author: authorLogin(c.author),
   body: c.body,
   createdAt: c.createdAt,
   url: c.url,
@@ -160,7 +168,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
   title: pull.title,
   url: pull.url,
   body: pull.body,
-  author: pull.author?.login ?? "ghost",
+  author: authorLogin(pull.author),
   isDraft: pull.isDraft,
   owner: pull.repository.owner.login,
   repo: pull.repository.name,
@@ -185,7 +193,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
       .filter((r) => r.body.trim())
       .map((r) => ({
         id: r.id,
-        author: r.author?.login ?? "ghost",
+        author: authorLogin(r.author),
         body:
           r.state === "CHANGES_REQUESTED"
             ? `(Requested changes) ${r.body}`
