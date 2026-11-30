@@ -28,14 +28,14 @@ type Section = {
 // A mergeable PR shows under "Ready to merge" unless Claude has something for you on it
 const SECTIONS: Array<Section> = [
   {
-    title: "Needs your review",
-    statuses: ["READY", "FAILED"],
-    filterable: true,
-  },
-  {
     title: "Ready to merge",
     statuses: ["WATCHING", "DISMISSED", "DONE"],
     mergeable: true,
+  },
+  {
+    title: "Needs your review",
+    statuses: ["READY", "FAILED"],
+    filterable: true,
   },
   { title: "In progress", statuses: ["QUEUED", "RUNNING", "APPLYING"] },
   { title: "Waiting for approval", statuses: ["WAITING_APPROVAL"] },
