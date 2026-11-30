@@ -7,6 +7,7 @@ A local butler for your pull requests. Majordome watches GitHub and Linear, runs
 | **Your PRs**: unresolved review threads, new comments, failing CI, merge conflicts | Code changes in a worktree + a commit message + replies for each thread | Commits in your name, pushes, posts the replies, resolves the threads you ticked |
 | **PRs where you're a requested reviewer**, on every new push | A review: verdict, summary, inline comments (read-only, no file changes) | Submits the review |
 | **Your Linear teams' triage queue** | A fix on Linear's branch name for the issue, + PR title and description | Commits, pushes, opens a draft PR, comments the link on the issue |
+| **Anything you add by hand**: any PR (yours, or anyone's to review) or any Linear issue, from the inbox or the MCP server | Same as above, by kind | Same as above; it's tracked until the PR is merged or closed, the issue done, or you stop tracking it |
 
 In the web app you can edit every reply, comment and message before approving, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), or dismiss.
 
@@ -16,8 +17,14 @@ In the web app you can edit every reply, comment and message before approving, o
 
 ```sh
 cp .env.example .env   # then paste a token from `claude setup-token` (or set ANTHROPIC_API_KEY)
+# Dependencies and generated code, installed inside Linux so the native bindings match the containers
+docker run --rm -v "$PWD":/w -w /w node:24 sh -c "corepack enable && CI=true pnpm install"
+docker run --rm -v "$PWD":/w -w /w/api node:24 sh -c "npx prisma generate && npx enodia"
+docker run --rm -v "$PWD":/w -w /w/web node:24 npx enodia
 docker compose up
 ```
+
+The api applies pending database migrations each time it starts. After pulling changes, run the three `docker run` lines again, then `docker compose restart api`.
 
 Open http://localhost:5180 → Settings:
 
@@ -26,6 +33,14 @@ Open http://localhost:5180 → Settings:
 3. **Linear** (optional): a personal API key, then tick the teams to watch and the repository each team's fixes go to.
 
 Both ports listen on 127.0.0.1 only; there's no login.
+
+### MCP server
+
+The api serves an MCP server at http://localhost:3100/mcp, to add, list, inspect, re-run, dismiss and stop tracking items from Claude Code. Approving (commit, push, post) stays in the web app.
+
+```sh
+claude mcp add --scope user --transport http majordome http://localhost:3100/mcp
+```
 
 ## How it works
 
@@ -36,12 +51,13 @@ The stack is a pnpm workspace sharing one GraphQL schema (`schema.graphql`):
 
 | File | Role |
 | --- | --- |
-| `api/src/watcher.ts` | Polls GitHub (search API) and Linear every minute. Each item gets a fingerprint of what needs doing (thread ids, failing checks, conflict, head sha); a new fingerprint queues a Claude run. A proposal waiting for you is never overwritten: it's flagged as outdated instead. |
+| `api/src/watcher.ts` | Polls GitHub (search API) and Linear every minute. Each item gets a fingerprint of what needs doing (thread ids, failing checks, conflict, head sha); a new fingerprint queues a Claude run. A proposal waiting for you is re-run on new activity, unless you've edited it or its worktree: then it's flagged with "New activity" instead. Items added by hand are fetched one by one. |
 | `api/src/scheduler.ts` | Starts queued runs, 2 at a time by default |
 | `api/src/claude/run.ts` | Prepares the worktree, runs Claude Code, stores the structured proposal |
 | `api/src/claude/prompts.ts` | Task prompts, the rules appended to the system prompt, output JSON schemas, context files (PR threads, CI log tails, Linear issue) |
 | `api/src/git.ts` | One bare clone per repository, one worktree per item, diffs, commit & push |
 | `api/src/actions.ts` | Approval: commit/push, replies, thread resolution, reviews, draft PRs |
+| `api/src/http/mcp.ts` | The MCP server (stateless, localhost Host header only) |
 
 Under `data/` (gitignored): `repos/` (bare clones), `worktrees/<item>` (where Claude works), `context/<item>` (files Claude reads), `claude-home/` (Claude Code's sessions, so revisions can resume).
 
