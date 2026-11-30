@@ -1,7 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import { db } from "./database";
 import { Prisma, type Repository, type WorkItemKind } from "./generated/prisma";
 import { removeWorktree } from "./git";
-import { analyzeAuthored, fetchAuthoredPulls, fetchReviewRequests, hash, type PullSnapshot } from "./github/pulls";
+import {
+  analyzeAuthored,
+  fetchAuthoredPulls,
+  fetchReviewRequests,
+  hash,
+  type PullSnapshot,
+} from "./github/pulls";
 import { listTriageIssues, type IssueSnapshot } from "./linear/client";
 import { getNumberSetting, getSetting, SETTINGS } from "./settings";
 import { wakeScheduler } from "./scheduler";
@@ -23,9 +30,34 @@ type Observation = Seen & {
 
 const OUTDATED = "New activity since this proposal: run again to include it";
 
+type WorkItem = NonNullable<Awaited<ReturnType<typeof db.workItem.findUnique>>>;
+
+// Every poll observes every item; writing unchanged data would still bump updatedAt,
+// which the inbox shows as when the item last changed
+const updateIfChanged = async (
+  existing: WorkItem,
+  data: Prisma.WorkItemUpdateInput,
+) => {
+  const changed = Object.entries(data).some(
+    ([key, value]) =>
+      value !== undefined &&
+      !isDeepStrictEqual(
+        JSON.parse(JSON.stringify(value)),
+        existing[key as keyof WorkItem],
+      ),
+  );
+  if (changed) await db.workItem.update({ where: { id: existing.id }, data });
+};
+
 /** Records what GitHub/Linear show for an item and queues a Claude run when something new needs doing */
 const observe = async (o: Observation) => {
-  const where = { kind_repositoryId_externalId: { kind: o.kind, repositoryId: o.repositoryId, externalId: o.externalId } };
+  const where = {
+    kind_repositoryId_externalId: {
+      kind: o.kind,
+      repositoryId: o.repositoryId,
+      externalId: o.externalId,
+    },
+  };
   const fields = {
     title: o.title,
     url: o.url,
@@ -59,63 +91,91 @@ const observe = async (o: Observation) => {
     case "RUNNING":
     case "APPLYING":
       // Compared again once the run is over
-      await db.workItem.update({ where: { id: existing.id }, data: fields });
+      await updateIfChanged(existing, fields);
       return false;
     case "READY":
       // Don't throw away a proposal the user may be editing
-      await db.workItem.update({
-        where: { id: existing.id },
-        data: {
-          ...fields,
-          reasons: changed && !existing.reasons.includes(OUTDATED) ? [...existing.reasons, OUTDATED] : existing.reasons,
-        },
+      await updateIfChanged(existing, {
+        ...fields,
+        reasons:
+          changed && !existing.reasons.includes(OUTDATED)
+            ? [...existing.reasons, OUTDATED]
+            : existing.reasons,
       });
       return false;
     default:
       if (o.actionable && changed) {
         await db.workItem.update({
           where: { id: existing.id },
-          data: { ...fields, status: "QUEUED", fingerprint: o.fingerprint, reasons: o.reasons, proposal: Prisma.DbNull, error: null },
+          data: {
+            ...fields,
+            status: "QUEUED",
+            fingerprint: o.fingerprint,
+            reasons: o.reasons,
+            proposal: Prisma.DbNull,
+            error: null,
+          },
         });
         return true;
       }
-      await db.workItem.update({
-        where: { id: existing.id },
-        data: {
-          ...fields,
-          ...(existing.status === "CLOSED" ? { status: "WATCHING" as const } : {}),
-          ...(!o.actionable ? { reasons: [], fingerprint: o.fingerprint } : {}),
-        },
+      await updateIfChanged(existing, {
+        ...fields,
+        ...(existing.status === "CLOSED"
+          ? { status: "WATCHING" as const }
+          : {}),
+        ...(!o.actionable ? { reasons: [], fingerprint: o.fingerprint } : {}),
       });
       return false;
   }
 };
 
 /** Items GitHub/Linear no longer list (merged, closed, review done, left triage) */
-const closeMissing = async (kind: WorkItemKind, repositoryIds: Array<string>, seen: Array<Seen>) => {
-  const seenIds = new Set(seen.filter((s) => s.kind === kind).map((s) => `${s.repositoryId}/${s.externalId}`));
+const closeMissing = async (
+  kind: WorkItemKind,
+  repositoryIds: Array<string>,
+  seen: Array<Seen>,
+) => {
+  const seenIds = new Set(
+    seen
+      .filter((s) => s.kind === kind)
+      .map((s) => `${s.repositoryId}/${s.externalId}`),
+  );
   const candidates = await db.workItem.findMany({
-    where: { kind, repositoryId: { in: repositoryIds }, status: { notIn: ["CLOSED", "RUNNING", "APPLYING"] } },
+    where: {
+      kind,
+      repositoryId: { in: repositoryIds },
+      status: { notIn: ["CLOSED", "RUNNING", "APPLYING"] },
+    },
     include: { repository: true },
   });
   for (const item of candidates) {
     if (seenIds.has(`${item.repositoryId}/${item.externalId}`)) continue;
     // A prepared triage fix is still worth reviewing after someone moved the issue out of triage
     if (kind === "TRIAGE_ISSUE" && item.status === "READY") continue;
-    await db.workItem.update({ where: { id: item.id }, data: { status: "CLOSED" } });
+    await db.workItem.update({
+      where: { id: item.id },
+      data: { status: "CLOSED" },
+    });
     await removeWorktree(item.id, item.repository).catch(console.error);
   }
 };
 
 const repoFor = (repos: Array<Repository>, owner: string, name: string) =>
-  repos.find((r) => r.owner.toLowerCase() === owner.toLowerCase() && r.name.toLowerCase() === name.toLowerCase());
+  repos.find(
+    (r) =>
+      r.owner.toLowerCase() === owner.toLowerCase() &&
+      r.name.toLowerCase() === name.toLowerCase(),
+  );
 
 const pollGithub = async (repos: Array<Repository>) => {
   const token = await getSetting(SETTINGS.githubToken);
   const login = await getSetting(SETTINGS.githubLogin);
   if (!token || !login || repos.length === 0) return false;
 
-  const [authored, reviews] = await Promise.all([fetchAuthoredPulls(token, repos), fetchReviewRequests(token, repos)]);
+  const [authored, reviews] = await Promise.all([
+    fetchAuthoredPulls(token, repos),
+    fetchReviewRequests(token, repos),
+  ]);
   const seen: Array<Seen> = [];
   let queued = false;
 
@@ -171,10 +231,12 @@ const pollLinear = async () => {
   const apiKey = await getSetting(SETTINGS.linearApiKey);
   if (!apiKey) return false;
 
-  const teams = await db.linearTeam.findMany({ where: { enabled: true, repositoryId: { not: null } } });
+  const teams = await db.linearTeam.findMany({
+    where: { enabled: true, repositoryId: { not: null } },
+  });
   const issues = await listTriageIssues(
     apiKey,
-    teams.map((t) => t.id)
+    teams.map((t) => t.id),
   );
   const seen: Array<Seen> = [];
   let queued = false;
@@ -203,7 +265,7 @@ const pollLinear = async () => {
   await closeMissing(
     "TRIAGE_ISSUE",
     [...new Set(teams.map((t) => t.repositoryId!))],
-    seen
+    seen,
   );
   return queued;
 };
@@ -237,7 +299,10 @@ export const pollNow = () => {
 export const startWatching = () => {
   const loop = async () => {
     await pollNow();
-    setTimeout(loop, (await getNumberSetting(SETTINGS.pollInterval, 60)) * 1000);
+    setTimeout(
+      loop,
+      (await getNumberSetting(SETTINGS.pollInterval, 60)) * 1000,
+    );
   };
   loop();
 };

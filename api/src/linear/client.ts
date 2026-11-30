@@ -1,31 +1,41 @@
 /** Minimal Linear GraphQL client, authenticated with a personal API key */
 
-const linear = async <T>(apiKey: string, query: string, variables: Record<string, unknown> = {}): Promise<T> => {
+const linear = async <T>(
+  apiKey: string,
+  query: string,
+  variables: Record<string, unknown> = {},
+): Promise<T> => {
   const response = await fetch("https://api.linear.app/graphql", {
     method: "POST",
     headers: { Authorization: apiKey, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
   });
-  const json = (await response.json()) as { data?: T; errors?: Array<{ message: string }> };
+  const json = (await response.json()) as {
+    data?: T;
+    errors?: Array<{ message: string }>;
+  };
   if (!response.ok || json.errors?.length) {
-    throw new Error(`Linear: ${json.errors?.map((e) => e.message).join(", ") ?? response.status}`);
+    throw new Error(
+      `Linear: ${json.errors?.map((e) => e.message).join(", ") ?? response.status}`,
+    );
   }
   return json.data!;
 };
 
 export const getLinearViewer = async (apiKey: string) => {
-  const data = await linear<{ viewer: { name: string; organization: { name: string } } }>(
-    apiKey,
-    `{ viewer { name organization { name } } }`
-  );
-  return { name: data.viewer.name, organization: data.viewer.organization.name };
+  const data = await linear<{
+    viewer: { name: string; organization: { name: string } };
+  }>(apiKey, `{ viewer { name organization { name } } }`);
+  return {
+    name: data.viewer.name,
+    organization: data.viewer.organization.name,
+  };
 };
 
 export const listTeams = async (apiKey: string) => {
-  const data = await linear<{ teams: { nodes: Array<{ id: string; key: string; name: string }> } }>(
-    apiKey,
-    `{ teams(first: 100) { nodes { id key name } } }`
-  );
+  const data = await linear<{
+    teams: { nodes: Array<{ id: string; key: string; name: string }> };
+  }>(apiKey, `{ teams(first: 100) { nodes { id key name } } }`);
   return data.teams.nodes;
 };
 
@@ -42,6 +52,7 @@ export type IssueSnapshot = {
   labels: Array<string>;
   comments: Array<{ author: string; body: string; createdAt: string }>;
   attachments: Array<{ title: string; url: string }>;
+  updatedAt: string;
 };
 
 type RawIssue = {
@@ -54,19 +65,29 @@ type RawIssue = {
   priorityLabel: string;
   team: { id: string };
   labels: { nodes: Array<{ name: string }> };
-  comments: { nodes: Array<{ body: string; createdAt: string; user: { name: string } | null }> };
+  comments: {
+    nodes: Array<{
+      body: string;
+      createdAt: string;
+      user: { name: string } | null;
+    }>;
+  };
   attachments: { nodes: Array<{ title: string; url: string }> };
+  updatedAt: string;
 };
 
 /** Issues waiting in the triage queue of the given teams */
-export const listTriageIssues = async (apiKey: string, teamIds: Array<string>): Promise<Array<IssueSnapshot>> => {
+export const listTriageIssues = async (
+  apiKey: string,
+  teamIds: Array<string>,
+): Promise<Array<IssueSnapshot>> => {
   if (teamIds.length === 0) return [];
   const data = await linear<{ issues: { nodes: Array<RawIssue> } }>(
     apiKey,
     `query($teams: [ID!]) {
       issues(first: 100, filter: { team: { id: { in: $teams } }, state: { type: { eq: "triage" } } }) {
         nodes {
-          id identifier title description url branchName priorityLabel
+          id identifier title description url branchName priorityLabel updatedAt
           team { id }
           labels { nodes { name } }
           comments(first: 50) { nodes { body createdAt user { name } } }
@@ -74,7 +95,7 @@ export const listTriageIssues = async (apiKey: string, teamIds: Array<string>): 
         }
       }
     }`,
-    { teams: teamIds }
+    { teams: teamIds },
   );
   return data.issues.nodes.map((issue) => ({
     id: issue.id,
@@ -83,18 +104,27 @@ export const listTriageIssues = async (apiKey: string, teamIds: Array<string>): 
     description: issue.description ?? "",
     url: issue.url,
     branchName: issue.branchName,
+    updatedAt: issue.updatedAt,
     priority: issue.priorityLabel,
     teamId: issue.team.id,
     labels: issue.labels.nodes.map((l) => l.name),
     comments: issue.comments.nodes
-      .map((c) => ({ author: c.user?.name ?? "Linear", body: c.body, createdAt: c.createdAt }))
+      .map((c) => ({
+        author: c.user?.name ?? "Linear",
+        body: c.body,
+        createdAt: c.createdAt,
+      }))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     attachments: issue.attachments.nodes,
   }));
 };
 
 export const commentOnIssue = (apiKey: string, issueId: string, body: string) =>
-  linear(apiKey, `mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }`, {
-    issueId,
-    body,
-  });
+  linear(
+    apiKey,
+    `mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }`,
+    {
+      issueId,
+      body,
+    },
+  );

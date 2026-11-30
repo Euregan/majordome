@@ -16,6 +16,7 @@ const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
   baseRefName: "main",
   headSha: "abc",
   mergeable: "MERGEABLE",
+  updatedAt: "2026-11-30T10:00:00Z",
   threads: [],
   comments: [],
   checks: [],

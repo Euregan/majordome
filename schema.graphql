@@ -158,6 +158,8 @@ type WorkItem {
   worktreePath: String
   runs: [Run!]!
   error: String
+  "When the PR or issue last changed on GitHub or Linear"
+  activityAt: Date!
   createdAt: Date!
   updatedAt: Date!
 }

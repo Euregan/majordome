@@ -1,23 +1,49 @@
 import { useState } from "react";
 import { Link } from "wouter";
 import { GitMerge, RefreshCw } from "lucide-react";
-import { useConnectionsQuery, useRefreshMutation, useWorkItemsQuery } from "../api";
+import {
+  useConnectionsQuery,
+  useRefreshMutation,
+  useWorkItemsQuery,
+} from "../api";
 import { Status } from "../components/Status";
 import { Avatar } from "../components/Avatar";
 import { KindBadge } from "../components/Kind";
-import { displayStatus, KIND_LABELS, timeAgo, type DisplayStatus } from "../labels";
+import {
+  displayStatus,
+  KIND_LABELS,
+  timeAgo,
+  type DisplayStatus,
+} from "../labels";
 import { usePoll } from "../poll";
 import * as ui from "../ui.css";
 
-type Section = { title: string; statuses: ReadonlyArray<DisplayStatus>; mergeable?: boolean; filterable?: boolean };
+type Section = {
+  title: string;
+  statuses: ReadonlyArray<DisplayStatus>;
+  mergeable?: boolean;
+  filterable?: boolean;
+};
 
 // A mergeable PR shows under "Ready to merge" unless Claude has something for you on it
 const SECTIONS: Array<Section> = [
-  { title: "Needs your review", statuses: ["READY", "FAILED"], filterable: true },
-  { title: "Ready to merge", statuses: ["WATCHING", "DISMISSED", "DONE"], mergeable: true },
+  {
+    title: "Needs your review",
+    statuses: ["READY", "FAILED"],
+    filterable: true,
+  },
+  {
+    title: "Ready to merge",
+    statuses: ["WATCHING", "DISMISSED", "DONE"],
+    mergeable: true,
+  },
   { title: "In progress", statuses: ["QUEUED", "RUNNING", "APPLYING"] },
   { title: "Waiting for approval", statuses: ["WAITING_APPROVAL"] },
-  { title: "Watching", statuses: ["WATCHING", "DISMISSED", "DONE"], mergeable: false },
+  {
+    title: "Watching",
+    statuses: ["WATCHING", "DISMISSED", "DONE"],
+    mergeable: false,
+  },
   { title: "Closed", statuses: ["CLOSED"] },
 ];
 
@@ -28,19 +54,26 @@ const REVIEW_STATES: Record<string, string> = {
 };
 
 const Setup = () => {
-  const [, , connections] = useConnectionsQuery([{ github: ["login"] }, { linear: ["name"] }, "claude"]);
+  const [, , connections] = useConnectionsQuery([
+    { github: ["login"] },
+    { linear: ["name"] },
+    "claude",
+  ]);
   if (!connections || (connections.github && connections.claude)) return null;
   return (
     <div className={ui.notice}>
       {!connections.github && (
         <p>
-          Connect GitHub and pick repositories in <Link href="/settings">Settings</Link> to start.
+          Connect GitHub and pick repositories in{" "}
+          <Link href="/settings">Settings</Link> to start.
         </p>
       )}
       {!connections.claude && (
         <p>
-          Claude Code has no credentials: put <code>CLAUDE_CODE_OAUTH_TOKEN</code> (from <code>claude setup-token</code>) or{" "}
-          <code>ANTHROPIC_API_KEY</code> in <code>.env</code> and restart the api container.
+          Claude Code has no credentials: put{" "}
+          <code>CLAUDE_CODE_OAUTH_TOKEN</code> (from{" "}
+          <code>claude setup-token</code>) or <code>ANTHROPIC_API_KEY</code> in{" "}
+          <code>.env</code> and restart the api container.
         </p>
       )}
     </div>
@@ -55,15 +88,23 @@ const NO_FILTERS: Filters = { kind: "", repository: "", author: "" };
 
 const storedFilters = (): Filters => {
   try {
-    return { ...NO_FILTERS, ...JSON.parse(localStorage.getItem(FILTERS_KEY) ?? "{}") };
+    return {
+      ...NO_FILTERS,
+      ...JSON.parse(localStorage.getItem(FILTERS_KEY) ?? "{}"),
+    };
   } catch {
     return NO_FILTERS;
   }
 };
 
-type FilterableItem = { kind: Kind; author: string | null; repository: { owner: string; name: string } };
+type FilterableItem = {
+  kind: Kind;
+  author: string | null;
+  repository: { owner: string; name: string };
+};
 
-const repoName = (item: FilterableItem) => `${item.repository.owner}/${item.repository.name}`;
+const repoName = (item: FilterableItem) =>
+  `${item.repository.owner}/${item.repository.name}`;
 
 const matches = (item: FilterableItem, filters: Filters) =>
   (!filters.kind || item.kind === filters.kind) &&
@@ -80,8 +121,11 @@ const FilterBar = ({
   onChange: (filters: Filters) => void;
 }) => {
   const repositories = [...new Set(items.map(repoName))].sort();
-  const authors = [...new Set(items.map((i) => i.author).filter((a): a is string => !!a))].sort();
-  const count = (kind: Kind | "") => items.filter((i) => matches(i, { ...filters, kind })).length;
+  const authors = [
+    ...new Set(items.map((i) => i.author).filter((a): a is string => !!a)),
+  ].sort();
+  const count = (kind: Kind | "") =>
+    items.filter((i) => matches(i, { ...filters, kind })).length;
   const active = filters.kind || filters.repository || filters.author;
 
   return (
@@ -96,7 +140,10 @@ const FilterBar = ({
         </button>
       ))}
       {repositories.length > 1 && (
-        <select value={filters.repository} onChange={(e) => onChange({ ...filters, repository: e.target.value })}>
+        <select
+          value={filters.repository}
+          onChange={(e) => onChange({ ...filters, repository: e.target.value })}
+        >
           <option value="">All repositories</option>
           {repositories.map((r) => (
             <option key={r} value={r}>
@@ -106,7 +153,10 @@ const FilterBar = ({
         </select>
       )}
       {authors.length > 1 && (
-        <select value={filters.author} onChange={(e) => onChange({ ...filters, author: e.target.value })}>
+        <select
+          value={filters.author}
+          onChange={(e) => onChange({ ...filters, author: e.target.value })}
+        >
           <option value="">All authors</option>
           {authors.map((a) => (
             <option key={a} value={a}>
@@ -142,7 +192,7 @@ export const Inbox = () => {
       "identifier",
       "reasons",
       "error",
-      "updatedAt",
+      "activityAt",
       "canMerge",
       "reviewDecision",
       "author",
@@ -150,7 +200,7 @@ export const Inbox = () => {
       { proposal: ["summary"] },
     ],
     { all: showClosed },
-    { fetchPolicy: "cache-and-network" }
+    { fetchPolicy: "cache-and-network" },
   );
   const [refresh, refreshing] = useRefreshMutation([async () => refetch()]);
   usePoll(refetch);
@@ -161,9 +211,17 @@ export const Inbox = () => {
         <h1>Inbox</h1>
         <div className={ui.row}>
           <label className={ui.row} style={{ fontSize: 14 }}>
-            <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show closed
+            <input
+              type="checkbox"
+              checked={showClosed}
+              onChange={(e) => setShowClosed(e.target.checked)}
+            />{" "}
+            Show closed
           </label>
-          <button onClick={() => refresh(undefined).catch(() => undefined)} disabled={refreshing}>
+          <button
+            onClick={() => refresh(undefined).catch(() => undefined)}
+            disabled={refreshing}
+          >
             <span className={ui.row}>
               <RefreshCw size={14} /> {refreshing ? "Checking…" : "Check now"}
             </span>
@@ -173,22 +231,42 @@ export const Inbox = () => {
 
       <Setup />
       {error && <p className={ui.error}>{error.message}</p>}
-      {items?.length === 0 && <p className={ui.subtle}>Nothing yet. Majordome checks GitHub and Linear every minute.</p>}
+      {items?.length === 0 && (
+        <p className={ui.subtle}>
+          Nothing yet. Majordome checks GitHub and Linear every minute.
+        </p>
+      )}
 
       {SECTIONS.map((section) => {
         const sectionItems = (items ?? []).filter(
           (item) =>
-            section.statuses.includes(displayStatus(item)) && (section.mergeable === undefined || item.canMerge === section.mergeable)
+            section.statuses.includes(displayStatus(item)) &&
+            (section.mergeable === undefined ||
+              item.canMerge === section.mergeable),
         );
         if (sectionItems.length === 0) return null;
-        const shown = section.filterable ? sectionItems.filter((item) => matches(item, filters)) : sectionItems;
+        const shown = section.filterable
+          ? sectionItems.filter((item) => matches(item, filters))
+          : sectionItems;
         return (
           <section key={section.title} className={ui.card}>
             <h2>{section.title}</h2>
-            {section.filterable && <FilterBar items={sectionItems} filters={filters} onChange={changeFilters} />}
-            {shown.length === 0 && <p className={ui.subtle}>Nothing matches these filters.</p>}
+            {section.filterable && (
+              <FilterBar
+                items={sectionItems}
+                filters={filters}
+                onChange={changeFilters}
+              />
+            )}
+            {shown.length === 0 && (
+              <p className={ui.subtle}>Nothing matches these filters.</p>
+            )}
             {shown.map((item) => (
-              <Link key={item.id} href={`/items/${item.id}`} style={{ color: "inherit", textDecoration: "none" }}>
+              <Link
+                key={item.id}
+                href={`/items/${item.id}`}
+                style={{ color: "inherit", textDecoration: "none" }}
+              >
                 <div className={ui.spread}>
                   <div className={ui.grow}>
                     <div className={ui.row}>
@@ -198,13 +276,27 @@ export const Inbox = () => {
                     </div>
                     <div className={ui.subtle}>
                       {item.repository.owner}/{item.repository.name}
-                      {item.kind === "TRIAGE_ISSUE" ? ` · ${item.identifier}, no PR yet` : ` #${item.number}`}
-                      {item.kind === "AUTHORED_PR" && item.reviewDecision && REVIEW_STATES[item.reviewDecision] && ` · ${REVIEW_STATES[item.reviewDecision]}`}
-                      {item.reasons.length > 0 && ` · ${item.reasons.join(" · ")}`}
-                      {item.status === "WATCHING" && item.proposal && " · Claude checked: nothing to do"}
-                      {item.canMerge && !section.mergeable && " · mergeable now"}
+                      {item.kind === "TRIAGE_ISSUE"
+                        ? ` · ${item.identifier}, no PR yet`
+                        : ` #${item.number}`}
+                      {item.kind === "AUTHORED_PR" &&
+                        item.reviewDecision &&
+                        REVIEW_STATES[item.reviewDecision] &&
+                        ` · ${REVIEW_STATES[item.reviewDecision]}`}
+                      {item.reasons.length > 0 &&
+                        ` · ${item.reasons.join(" · ")}`}
+                      {item.status === "WATCHING" &&
+                        item.proposal &&
+                        " · Claude checked: nothing to do"}
+                      {item.canMerge &&
+                        !section.mergeable &&
+                        " · mergeable now"}
                     </div>
-                    {item.error && <div className={ui.error} style={{ fontSize: 13 }}>{item.error}</div>}
+                    {item.error && (
+                      <div className={ui.error} style={{ fontSize: 13 }}>
+                        {item.error}
+                      </div>
+                    )}
                   </div>
                   <div className={ui.stack} style={{ alignItems: "flex-end" }}>
                     {item.canMerge && section.mergeable ? (
@@ -221,7 +313,9 @@ export const Inbox = () => {
                     ) : (
                       <Status status={displayStatus(item)} />
                     )}
-                    <span className={ui.subtle}>{timeAgo(item.updatedAt)}</span>
+                    <span className={ui.subtle}>
+                      {timeAgo(item.activityAt)}
+                    </span>
                   </div>
                 </div>
               </Link>
