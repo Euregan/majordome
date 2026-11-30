@@ -18,9 +18,13 @@ import {
   searchRepositories,
 } from "../github/client";
 import { canMerge, type PullSnapshot } from "../github/pulls";
-import { getLinearViewer, listTeams } from "../linear/client";
+import {
+  getLinearViewer,
+  listTeams,
+  type IssueSnapshot,
+} from "../linear/client";
 import { repoDir, worktreeDir } from "../paths";
-import { toProposal } from "../proposal";
+import { reviewMarks, toProposal } from "../proposal";
 import {
   deleteSettings,
   getSetting,
@@ -29,7 +33,7 @@ import {
   SETTINGS,
 } from "../settings";
 import { wakeScheduler } from "../scheduler";
-import { pollNow } from "../watcher";
+import { analyze, OUTDATED, pollNow } from "../watcher";
 
 const connections = async () => {
   const login = await getSetting(SETTINGS.githubLogin);
@@ -124,6 +128,14 @@ const handler = server()({
     },
     activityAt: (item) =>
       activityAt(item as unknown as { snapshot: unknown; updatedAt: Date }),
+    reasons: (item) => {
+      const { reasons } = item as unknown as { reasons: Array<string> };
+      return reasons.filter((reason) => reason !== OUTDATED);
+    },
+    outdated: (item) => {
+      const { reasons } = item as unknown as { reasons: Array<string> };
+      return reasons.includes(OUTDATED);
+    },
     diff: (item) => worktreeDiff(item.id),
     pullDiff: async (item) => {
       if (item.kind === "TRIAGE_ISSUE") return [];
@@ -336,10 +348,18 @@ const handler = server()({
       const item = await workItem(id);
       if (["QUEUED", "RUNNING", "APPLYING"].includes(item.status))
         throw new Error("Claude is already on it");
+      // The run covers everything up to the latest poll, so the watcher mustn't queue it again
+      const { fingerprint, reasons } = analyze(
+        item.kind,
+        item.snapshot as unknown as PullSnapshot | IssueSnapshot,
+        (await getSetting(SETTINGS.githubLogin)) ?? "",
+      );
       const updated = await db.workItem.update({
         where: { id },
         data: {
           status: "QUEUED",
+          fingerprint,
+          reasons,
           feedback: feedback?.trim() || null,
           error: null,
         },
@@ -367,7 +387,11 @@ const handler = server()({
       return db.workItem.update({
         where: { id },
         data: {
-          proposal: toProposal(proposal) as unknown as Prisma.InputJsonValue,
+          proposal: {
+            ...toProposal(proposal),
+            edited: true,
+            worktreeHash: reviewMarks(item.proposal).worktreeHash,
+          } as unknown as Prisma.InputJsonValue,
         },
         include: { repository: true },
       });

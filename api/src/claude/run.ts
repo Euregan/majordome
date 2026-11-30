@@ -3,7 +3,7 @@ import path from "node:path";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { db } from "../database";
 import type { Repository, Run, WorkItem } from "../generated/prisma";
-import { git, prepareWorktree, worktreeDiff, type WorktreeSpec } from "../git";
+import { git, prepareWorktree, worktreeDiff, worktreeHash, type WorktreeSpec } from "../git";
 import { DATA_DIR, contextDir, worktreeDir } from "../paths";
 import { toProposal } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
@@ -148,7 +148,7 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
       await git(cwd, ["reset", "-q", "--mixed", head]);
     }
 
-    const proposal = toProposal(output);
+    const proposal = { ...toProposal(output), edited: false, worktreeHash: await worktreeHash(item.id) };
     // Nothing to approve on the user's PR: go back to watching, keeping Claude's notes.
     // A new comment, thread, CI failure or conflict queues a new run.
     const nothingToDo =

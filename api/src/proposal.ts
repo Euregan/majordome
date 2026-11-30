@@ -36,3 +36,14 @@ export const toProposal = (raw: unknown): Proposal => {
     prBody: string(value.prBody),
   };
 };
+
+/**
+ * Stored next to the proposal: how to tell whether the user has started on it,
+ * through an edit in the web app or a change to the worktree in their editor
+ */
+type ReviewMarks = { edited: boolean; worktreeHash: string | null };
+
+export const reviewMarks = (raw: unknown): ReviewMarks => {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  return { edited: value.edited === true, worktreeHash: string(value.worktreeHash) };
+};

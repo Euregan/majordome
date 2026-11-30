@@ -116,6 +116,11 @@ export const badge = style({
   whiteSpace: "nowrap",
 });
 
+export const warningBadge = style([
+  badge,
+  { background: theme.color.background.warning, color: theme.color.foreground.warning },
+]);
+
 export const primary = style({});
 
 globalStyle(`button${primary}`, {

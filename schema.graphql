@@ -150,6 +150,8 @@ type WorkItem {
   "APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when no review is required"
   reviewDecision: String
   reasons: [String!]!
+  "There was new activity on GitHub or Linear after you started on the proposal, so Claude did not re-run"
+  outdated: Boolean!
   proposal: Proposal
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { ArrowLeft, BookPlus, Check, ExternalLink, Play, Square, Trash2 } from "lucide-react";
+import { ArrowLeft, BellDot, BookPlus, Check, ExternalLink, Play, Square, Trash2 } from "lucide-react";
 import {
   useApproveMutation,
   useCancelRunMutation,
@@ -122,6 +122,7 @@ export const Item = ({ id }: { id: string }) => {
     "reviewDecision",
     "author",
     "reasons",
+    "outdated",
     "error",
     "worktreePath",
     { repository: ["id", "owner", "name"] },
@@ -246,6 +247,24 @@ export const Item = ({ id }: { id: string }) => {
           </div>
           <Status status={displayStatus(item)} />
         </div>
+        {item.outdated && (
+          <div className={ui.notice}>
+            <div className={ui.spread}>
+              <span className={ui.row}>
+                <BellDot size={16} />
+                <span>
+                  <strong>New activity on {item.kind === "TRIAGE_ISSUE" ? "Linear" : "GitHub"}</strong> since you started on this
+                  proposal, so Claude didn't re-run. Running again discards your edits.
+                </span>
+              </span>
+              <button onClick={() => runItem({ id }).catch(() => undefined)} disabled={starting}>
+                <span className={ui.row}>
+                  <Play size={14} /> Run again
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
         {item.reasons.length > 0 && <div className={ui.subtle}>{item.reasons.join(" · ")}</div>}
         {item.status === "READY" && <div className={ui.subtle}>{outcome(item)}</div>}
         {item.error && <p className={ui.error}>{item.error}</p>}

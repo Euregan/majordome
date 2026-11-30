@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { GitMerge, RefreshCw } from "lucide-react";
+import { BellDot, GitMerge, RefreshCw } from "lucide-react";
 import {
   useConnectionsQuery,
   useRefreshMutation,
@@ -191,6 +191,7 @@ export const Inbox = () => {
       "number",
       "identifier",
       "reasons",
+      "outdated",
       "error",
       "activityAt",
       "canMerge",
@@ -273,6 +274,11 @@ export const Inbox = () => {
                       <KindBadge kind={item.kind} />
                       {item.author && <Avatar login={item.author} />}
                       <strong>{item.title}</strong>
+                      {item.outdated && (
+                        <span className={ui.warningBadge}>
+                          <BellDot size={12} /> New activity
+                        </span>
+                      )}
                     </div>
                     <div className={ui.subtle}>
                       {item.repository.owner}/{item.repository.name}

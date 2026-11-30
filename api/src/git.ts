@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -266,6 +267,12 @@ export const worktreeDiff = async (
   }
   return diffs;
 };
+
+/** Fingerprint of the worktree changes, to notice the user editing what Claude left */
+export const worktreeHash = async (itemId: string) =>
+  createHash("sha256")
+    .update(JSON.stringify(await worktreeDiff(itemId)))
+    .digest("hex");
 
 export type Author = { name: string; email: string };
 

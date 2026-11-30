@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { db } from "./database";
 import { Prisma, type Repository, type WorkItemKind } from "./generated/prisma";
-import { removeWorktree } from "./git";
+import { removeWorktree, worktreeHash } from "./git";
 import {
   analyzeAuthored,
   fetchAuthoredPulls,
@@ -10,6 +10,7 @@ import {
   type PullSnapshot,
 } from "./github/pulls";
 import { listTriageIssues, type IssueSnapshot } from "./linear/client";
+import { reviewMarks } from "./proposal";
 import { getNumberSetting, getSetting, SETTINGS } from "./settings";
 import { wakeScheduler } from "./scheduler";
 
@@ -28,7 +29,8 @@ type Observation = Seen & {
   reasons: Array<string>;
 };
 
-const OUTDATED = "New activity since this proposal: run again to include it";
+export const OUTDATED =
+  "New activity since this proposal: run again to include it";
 
 type WorkItem = NonNullable<Awaited<ReturnType<typeof db.workItem.findUnique>>>;
 
@@ -48,6 +50,28 @@ const updateIfChanged = async (
   );
   if (changed) await db.workItem.update({ where: { id: existing.id }, data });
 };
+
+/** What needs doing on an item as of its snapshot, and a hash of it to notice changes */
+export const analyze = (
+  kind: WorkItemKind,
+  snapshot: PullSnapshot | IssueSnapshot,
+  login: string,
+) =>
+  "identifier" in snapshot
+    ? {
+        // One attempt per issue; the user can ask for more from the web app
+        actionable: true,
+        fingerprint: hash({ issue: snapshot.id }),
+        reasons: [`New in triage (${snapshot.priority})`],
+      }
+    : kind === "AUTHORED_PR"
+      ? analyzeAuthored(snapshot, login)
+      : {
+          // Reviewed again on every new push
+          actionable: true,
+          fingerprint: hash({ head: snapshot.headSha }),
+          reasons: [`Review requested by ${snapshot.author}`],
+        };
 
 /** Records what GitHub/Linear show for an item and queues a Claude run when something new needs doing */
 const observe = async (o: Observation) => {
@@ -86,6 +110,21 @@ const observe = async (o: Observation) => {
 
   const changed = existing.fingerprint !== o.fingerprint;
 
+  const queue = async () => {
+    await db.workItem.update({
+      where: { id: existing.id },
+      data: {
+        ...fields,
+        status: "QUEUED",
+        fingerprint: o.fingerprint,
+        reasons: o.reasons,
+        proposal: Prisma.DbNull,
+        error: null,
+      },
+    });
+    return true;
+  };
+
   switch (existing.status) {
     case "QUEUED":
     case "RUNNING":
@@ -93,8 +132,35 @@ const observe = async (o: Observation) => {
       // Compared again once the run is over
       await updateIfChanged(existing, fields);
       return false;
-    case "READY":
-      // Don't throw away a proposal the user may be editing
+    case "READY": {
+      const marks = reviewMarks(existing.proposal);
+      // A proposal stored without a worktree hash counts as started: its worktree may hold the user's edits
+      const untouched =
+        changed &&
+        !marks.edited &&
+        marks.worktreeHash === (await worktreeHash(existing.id));
+      if (untouched && o.actionable) return queue();
+      if (untouched) {
+        // What Claude answered is gone (threads resolved, CI fixed...): the proposal is moot
+        await removeWorktree(
+          existing.id,
+          await db.repository.findUniqueOrThrow({
+            where: { id: o.repositoryId },
+          }),
+        );
+        await db.workItem.update({
+          where: { id: existing.id },
+          data: {
+            ...fields,
+            status: "WATCHING",
+            fingerprint: o.fingerprint,
+            reasons: [],
+            proposal: Prisma.DbNull,
+          },
+        });
+        return false;
+      }
+      // Don't throw away a proposal the user has started on
       await updateIfChanged(existing, {
         ...fields,
         reasons:
@@ -103,21 +169,9 @@ const observe = async (o: Observation) => {
             : existing.reasons,
       });
       return false;
+    }
     default:
-      if (o.actionable && changed) {
-        await db.workItem.update({
-          where: { id: existing.id },
-          data: {
-            ...fields,
-            status: "QUEUED",
-            fingerprint: o.fingerprint,
-            reasons: o.reasons,
-            proposal: Prisma.DbNull,
-            error: null,
-          },
-        });
-        return true;
-      }
+      if (o.actionable && changed) return queue();
       await updateIfChanged(existing, {
         ...fields,
         ...(existing.status === "CLOSED"
@@ -182,7 +236,6 @@ const pollGithub = async (repos: Array<Repository>) => {
   for (const pull of authored) {
     const repo = repoFor(repos, pull.owner, pull.repo);
     if (!repo) continue;
-    const analysis = analyzeAuthored(pull, login);
     const observation: Observation = {
       kind: "AUTHORED_PR",
       repositoryId: repo.id,
@@ -193,7 +246,7 @@ const pollGithub = async (repos: Array<Repository>) => {
       baseBranch: pull.baseRefName,
       headSha: pull.headSha,
       snapshot: pull,
-      ...analysis,
+      ...analyze("AUTHORED_PR", pull, login),
     };
     seen.push(observation);
     queued = (await observe(observation)) || queued;
@@ -212,10 +265,7 @@ const pollGithub = async (repos: Array<Repository>) => {
       baseBranch: pull.baseRefName,
       headSha: pull.headSha,
       snapshot: pull,
-      // Reviewed again on every new push
-      actionable: true,
-      fingerprint: hash({ head: pull.headSha }),
-      reasons: [`Review requested by ${pull.author}`],
+      ...analyze("REVIEW_REQUEST", pull, login),
     };
     seen.push(observation);
     queued = (await observe(observation)) || queued;
@@ -253,10 +303,7 @@ const pollLinear = async () => {
       url: issue.url,
       branch: issue.branchName,
       snapshot: issue,
-      // One attempt per issue; the user can ask for more from the web app
-      actionable: true,
-      fingerprint: hash({ issue: issue.id }),
-      reasons: [`New in triage (${issue.priority})`],
+      ...analyze("TRIAGE_ISSUE", issue, ""),
     };
     seen.push(observation);
     queued = (await observe(observation)) || queued;
