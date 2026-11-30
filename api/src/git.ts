@@ -44,18 +44,30 @@ export async function git(cwd: string, args: Array<string>, options: GitOptions 
 
 type Repo = { owner: string; name: string };
 
-/** A bare clone per repository, shared by the items' worktrees */
-export const ensureClone = async (repo: Repo, auth: GitAuth) => {
-  const dir = repoDir(repo.owner, repo.name);
+// Runs start in parallel: without this, a run that finds the clone directory while another
+// run is still cloning fetches before the refspec is set, and origin/<branch> doesn't exist
+const cloneLocks = new Map<string, Promise<unknown>>();
+
+const syncClone = async (dir: string, repo: Repo, auth: GitAuth) => {
   if (!existsSync(dir)) {
     await mkdir(path.dirname(dir), { recursive: true });
     await git(path.dirname(dir), ["clone", "--bare", `https://github.com/${repo.owner}/${repo.name}.git`, dir], { auth });
-    // Bare clones map branches to refs/heads; track them as remote branches instead,
-    // so the local branches used by worktrees don't clash with fetches
-    await git(dir, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
   }
+  // Bare clones map branches to refs/heads; track them as remote branches instead,
+  // so the local branches used by worktrees don't clash with fetches
+  await git(dir, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
   await git(dir, ["fetch", "origin", "--prune"], { auth });
   return dir;
+};
+
+/** A bare clone per repository, shared by the items' worktrees */
+export const ensureClone = (repo: Repo, auth: GitAuth) => {
+  const dir = repoDir(repo.owner, repo.name);
+  const synced = (cloneLocks.get(dir) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() => syncClone(dir, repo, auth));
+  cloneLocks.set(dir, synced);
+  return synced;
 };
 
 const resetWorktree = async (worktree: string, target: string) => {
