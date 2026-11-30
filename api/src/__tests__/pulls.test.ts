@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { analyzeAuthored, type PullSnapshot } from "../github/pulls";
+
+const comment = (id: string, author: string, createdAt = "2026-11-30T10:00:00Z") => ({ id, author, body: "…", createdAt, url: "" });
+
+const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
+  number: 1,
+  title: "PR",
+  url: "",
+  body: "",
+  author: "me",
+  isDraft: false,
+  owner: "o",
+  repo: "r",
+  headRefName: "feature",
+  baseRefName: "main",
+  headSha: "abc",
+  mergeable: "MERGEABLE",
+  threads: [],
+  comments: [],
+  checks: [],
+  ...overrides,
+});
+
+describe("analyzeAuthored", () => {
+  it("has nothing to do on a quiet PR", () => {
+    expect(analyzeAuthored(pull(), "me").actionable).toBe(false);
+  });
+
+  it("flags threads waiting on the user, not those they answered last", () => {
+    const thread = (id: string, last: string) => ({ id, isResolved: false, isOutdated: false, path: "a.ts", line: 1, comments: [comment(`${id}-1`, "alice"), comment(`${id}-2`, last)] });
+    const analysis = analyzeAuthored(pull({ threads: [thread("t1", "alice"), thread("t2", "me")] }), "me");
+    expect(analysis.reasons).toEqual(["1 unresolved review thread"]);
+  });
+
+  it("flags human comments since the user's last one, ignoring bots", () => {
+    const analysis = analyzeAuthored(
+      pull({ comments: [comment("c1", "alice"), comment("c2", "me"), comment("c3", "ci[bot]"), comment("c4", "bob")] }),
+      "me"
+    );
+    expect(analysis.reasons).toEqual(["1 new comment"]);
+  });
+
+  it("flags failing checks and conflicts, and changes fingerprint when they change", () => {
+    const failing = pull({ checks: [{ name: "test", state: "FAILURE", url: null, jobId: 1 }], mergeable: "CONFLICTING" });
+    const a = analyzeAuthored(failing, "me");
+    expect(a.reasons).toEqual(["CI failing: test", "Merge conflicts with main"]);
+    expect(analyzeAuthored({ ...failing, headSha: "def" }, "me").fingerprint).not.toBe(a.fingerprint);
+    expect(analyzeAuthored(failing, "me").fingerprint).toBe(a.fingerprint);
+  });
+
+  it("ignores pending checks", () => {
+    expect(analyzeAuthored(pull({ checks: [{ name: "test", state: "PENDING", url: null, jobId: null }] }), "me").actionable).toBe(false);
+  });
+});

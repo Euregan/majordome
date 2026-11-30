@@ -1,0 +1,47 @@
+name: majordome
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: majordome
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  api:
+    image: node:24
+    # Claude Code refuses to skip permission prompts as root; uid 1000 also keeps data/ owned by you
+    user: node
+    working_dir: /home/node/majordome/api
+    volumes:
+      - .:/home/node/majordome
+    ports:
+      - 127.0.0.1:3100:3100
+    environment:
+      PORT: 3100
+      NODE_ENV: development
+      DATA_DIR: /home/node/majordome/data
+      DATABASE_URL: postgresql://user:password@db:5432/majordome
+      # From ./.env: `claude setup-token` for a Claude subscription, or an API key
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      - db
+    command: sh -c "npx prisma migrate deploy && npx tsx watch --clear-screen=false src/dev.ts"
+
+  web:
+    image: node:24
+    user: node
+    working_dir: /home/node/majordome/web
+    volumes:
+      - .:/home/node/majordome
+    ports:
+      - 127.0.0.1:5180:5173
+    environment:
+      API_URL: http://api:3100
+    command: npx vite --host
+
+volumes:
+  pgdata:

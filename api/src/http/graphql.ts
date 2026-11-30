@@ -1,0 +1,253 @@
+import { rm } from "node:fs/promises";
+import express from "express";
+import { server } from "../graphql";
+import { db } from "../database";
+import { Prisma } from "../generated/prisma";
+import { approve, dismiss } from "../actions";
+import { cancel, claudeConfigured } from "../claude/run";
+import { removeWorktree, worktreeDiff } from "../git";
+import { getRepository, getViewer, searchRepositories } from "../github/client";
+import { canMerge, type PullSnapshot } from "../github/pulls";
+import { getLinearViewer, listTeams } from "../linear/client";
+import { repoDir, worktreeDir } from "../paths";
+import { toProposal } from "../proposal";
+import { deleteSettings, getSetting, SECRET_SETTINGS, setSetting, SETTINGS } from "../settings";
+import { wakeScheduler } from "../scheduler";
+import { pollNow } from "../watcher";
+
+const connections = async () => {
+  const login = await getSetting(SETTINGS.githubLogin);
+  const linearName = await getSetting(SETTINGS.linearName);
+  return {
+    github: login
+      ? { login, name: await getSetting(SETTINGS.githubName), email: await getSetting(SETTINGS.githubEmail) }
+      : null,
+    linear: linearName ? { name: linearName, organization: (await getSetting(SETTINGS.linearOrganization)) ?? "" } : null,
+    claude: claudeConfigured(),
+  };
+};
+
+const requireSetting = async (key: string, what: string) => {
+  const value = await getSetting(key);
+  if (!value) throw new Error(`${what} is not connected`);
+  return value;
+};
+
+const syncTeams = async () => {
+  const apiKey = await requireSetting(SETTINGS.linearApiKey, "Linear");
+  for (const team of await listTeams(apiKey)) {
+    await db.linearTeam.upsert({
+      where: { id: team.id },
+      create: { id: team.id, key: team.key, name: team.name, enabled: false },
+      update: { key: team.key, name: team.name },
+    });
+  }
+  return db.linearTeam.findMany({ orderBy: { key: "asc" }, include: { repository: true } });
+};
+
+const workItem = (id: string) => db.workItem.findUniqueOrThrow({ where: { id }, include: { repository: true } });
+
+const ACTIVE_FIRST = ["READY", "FAILED", "RUNNING", "QUEUED", "APPLYING", "WATCHING", "DISMISSED", "DONE", "CLOSED"];
+
+const handler = server()({
+  Repository: {},
+  WorkItem: {
+    number: (item) => {
+      const { externalId } = item as unknown as { externalId: string };
+      return item.kind === "TRIAGE_ISSUE" ? undefined : Number(externalId);
+    },
+    proposal: (item) => {
+      const { proposal } = item as unknown as { proposal: unknown };
+      return proposal ? toProposal(proposal) : undefined;
+    },
+    canMerge: (item) => {
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return item.kind === "AUTHORED_PR" && canMerge(snapshot);
+    },
+    reviewDecision: (item) => {
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return item.kind === "TRIAGE_ISSUE" ? undefined : (snapshot.reviewDecision ?? undefined);
+    },
+    diff: (item) => worktreeDiff(item.id),
+    worktreePath: (item) => worktreeDir(item.id),
+    runs: (item) => db.run.findMany({ where: { workItemId: item.id }, orderBy: { startedAt: "desc" }, take: 20 }),
+  },
+  Run: {
+    events: (run) => db.runEvent.findMany({ where: { runId: run.id }, orderBy: { at: "asc" } }),
+  },
+  GithubConnection: {},
+  LinearConnection: {},
+  Connections: {},
+  LinearTeam: {},
+  Guideline: {},
+  Reply: {},
+  ReviewComment: {},
+  Proposal: {},
+  FileDiff: {},
+  RunEvent: {},
+})({
+  Query: {
+    connections,
+    repositories: () => db.repository.findMany({ orderBy: [{ owner: "asc" }, { name: "asc" }] }),
+    availableRepositories: async (args) =>
+      searchRepositories(await requireSetting(SETTINGS.githubToken, "GitHub"), args?.search),
+    linearTeams: () => db.linearTeam.findMany({ orderBy: { key: "asc" }, include: { repository: true } }),
+    guidelines: () => db.guideline.findMany({ orderBy: { createdAt: "asc" }, include: { repository: true } }),
+    workItems: async (args) => {
+      const items = await db.workItem.findMany({
+        where: args?.all ? {} : { status: { not: "CLOSED" } },
+        orderBy: { updatedAt: "desc" },
+        include: { repository: true },
+      });
+      return items.sort((a, b) => ACTIVE_FIRST.indexOf(a.status) - ACTIVE_FIRST.indexOf(b.status));
+    },
+    workItem: ({ id }) => db.workItem.findUnique({ where: { id }, include: { repository: true } }).then((i) => i ?? undefined),
+    setting: async ({ key }) => (SECRET_SETTINGS.includes(key) ? undefined : ((await getSetting(key)) ?? undefined)),
+  },
+  Mutation: {
+    connectGithub: async ({ token, email }) => {
+      const viewer = await getViewer(token.trim());
+      await setSetting(SETTINGS.githubToken, token.trim());
+      await setSetting(SETTINGS.githubLogin, viewer.login);
+      await setSetting(SETTINGS.githubName, viewer.name ?? viewer.login);
+      const commitEmail = email?.trim() || viewer.email;
+      if (commitEmail) await setSetting(SETTINGS.githubEmail, commitEmail);
+      return connections();
+    },
+    connectLinear: async ({ apiKey }) => {
+      const viewer = await getLinearViewer(apiKey.trim());
+      await setSetting(SETTINGS.linearApiKey, apiKey.trim());
+      await setSetting(SETTINGS.linearName, viewer.name);
+      await setSetting(SETTINGS.linearOrganization, viewer.organization);
+      await syncTeams();
+      return connections();
+    },
+    disconnect: async ({ service }) => {
+      if (service === "github") {
+        await deleteSettings([SETTINGS.githubToken, SETTINGS.githubLogin, SETTINGS.githubName, SETTINGS.githubEmail]);
+      } else if (service === "linear") {
+        await deleteSettings([SETTINGS.linearApiKey, SETTINGS.linearName, SETTINGS.linearOrganization]);
+      } else {
+        throw new Error(`Unknown service ${service}`);
+      }
+      return connections();
+    },
+    setSetting: async ({ key, value }) => {
+      if (SECRET_SETTINGS.includes(key)) throw new Error("Use the connect mutations for tokens");
+      if (value.trim()) await setSetting(key, value.trim());
+      else await deleteSettings([key]);
+      return value.trim() || undefined;
+    },
+
+    addRepository: async ({ fullName }) => {
+      const match = fullName.trim().match(/(?:github\.com[/:])?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+      if (!match) throw new Error("Expected owner/name");
+      const token = await requireSetting(SETTINGS.githubToken, "GitHub");
+      const repo = await getRepository(token, match[1], match[2]);
+      const [owner, name] = repo.full_name.split("/");
+      const repository = await db.repository.upsert({
+        where: { owner_name: { owner, name } },
+        create: { owner, name, defaultBranch: repo.default_branch },
+        update: { enabled: true, defaultBranch: repo.default_branch },
+      });
+      void pollNow();
+      return repository;
+    },
+    updateRepository: ({ id, enabled, defaultBranch }) =>
+      db.repository.update({
+        where: { id },
+        data: { ...(enabled != null ? { enabled } : {}), ...(defaultBranch ? { defaultBranch } : {}) },
+      }),
+    removeRepository: async ({ id }) => {
+      const repository = await db.repository.findUniqueOrThrow({ where: { id }, include: { items: true } });
+      for (const item of repository.items) {
+        cancel(item.id);
+        await removeWorktree(item.id, repository).catch(console.error);
+      }
+      await db.repository.delete({ where: { id } });
+      await rm(repoDir(repository.owner, repository.name), { recursive: true, force: true });
+      return true;
+    },
+
+    syncLinearTeams: () => syncTeams(),
+    updateLinearTeam: async ({ id, enabled, repositoryId }) => {
+      const team = await db.linearTeam.update({
+        where: { id },
+        data: {
+          ...(enabled != null ? { enabled } : {}),
+          ...(repositoryId !== undefined ? { repositoryId: repositoryId || null } : {}),
+        },
+        include: { repository: true },
+      });
+      void pollNow();
+      return team;
+    },
+
+    saveGuideline: async ({ id, title, body, kind, repositoryId, enabled }) => {
+      const data = { title, body, kind: kind ?? null, repositoryId: repositoryId || null, enabled };
+      return id
+        ? db.guideline.update({ where: { id }, data, include: { repository: true } })
+        : db.guideline.create({ data, include: { repository: true } });
+    },
+    deleteGuideline: async ({ id }) => {
+      await db.guideline.delete({ where: { id } });
+      return true;
+    },
+
+    refresh: async () => {
+      await pollNow();
+      return true;
+    },
+    runItem: async ({ id, feedback }) => {
+      const item = await workItem(id);
+      if (["QUEUED", "RUNNING", "APPLYING"].includes(item.status)) throw new Error("Claude is already on it");
+      const updated = await db.workItem.update({
+        where: { id },
+        data: { status: "QUEUED", feedback: feedback?.trim() || null, error: null },
+        include: { repository: true },
+      });
+      wakeScheduler();
+      return updated;
+    },
+    cancelRun: async ({ id }) => {
+      const item = await workItem(id);
+      if (item.status === "QUEUED") {
+        return db.workItem.update({ where: { id }, data: { status: "DISMISSED" }, include: { repository: true } });
+      }
+      cancel(id);
+      return item;
+    },
+    updateProposal: async ({ id, proposal }) => {
+      const item = await workItem(id);
+      if (item.status !== "READY") throw new Error("Only a ready proposal can be edited");
+      return db.workItem.update({
+        where: { id },
+        data: { proposal: toProposal(proposal) as unknown as Prisma.InputJsonValue },
+        include: { repository: true },
+      });
+    },
+    approve: async ({ id }) => {
+      await approve(id);
+      return workItem(id);
+    },
+    dismiss: async ({ id }) => {
+      await dismiss(id);
+      return workItem(id);
+    },
+  },
+});
+
+const graphqlRouter = express.Router();
+
+graphqlRouter.post("/", async (request, response) => {
+  response.setHeader("Content-Type", "application/json");
+
+  try {
+    await handler(request, response);
+  } catch (error) {
+    console.error(error);
+    response.status(500).json({});
+  }
+});
+
+export default graphqlRouter;

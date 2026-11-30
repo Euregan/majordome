@@ -1,0 +1,246 @@
+import { createHash } from "node:crypto";
+import { graphql } from "./client";
+
+export type Comment = { id: string; author: string; body: string; createdAt: string; url: string };
+
+export type Thread = {
+  id: string;
+  isResolved: boolean;
+  isOutdated: boolean;
+  path: string;
+  line: number | null;
+  comments: Array<Comment>;
+};
+
+export type Check = {
+  name: string;
+  // SUCCESS, FAILURE, PENDING, NEUTRAL, SKIPPED, CANCELLED, TIMED_OUT, ...
+  state: string;
+  url: string | null;
+  // GitHub Actions job id, to fetch logs
+  jobId: number | null;
+};
+
+export type PullSnapshot = {
+  number: number;
+  title: string;
+  url: string;
+  body: string;
+  author: string;
+  isDraft: boolean;
+  owner: string;
+  repo: string;
+  headRefName: string;
+  baseRefName: string;
+  headSha: string;
+  // MERGEABLE, CONFLICTING, UNKNOWN
+  mergeable: string;
+  // CLEAN when GitHub would let the user merge right now (reviews, checks, branch rules all satisfied)
+  mergeStateStatus?: string;
+  // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when no review is required
+  reviewDecision?: string | null;
+  threads: Array<Thread>;
+  // Conversation comments and review summaries
+  comments: Array<Comment>;
+  checks: Array<Check>;
+};
+
+const PULL_FIELDS = `
+  number title url body isDraft headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision
+  author { login }
+  repository { owner { login } name }
+  reviewThreads(first: 100) {
+    nodes {
+      id isResolved isOutdated path line
+      comments(first: 50) { nodes { id author { login } body createdAt url } }
+    }
+  }
+  comments(last: 50) { nodes { id author { login } body createdAt url } }
+  reviews(last: 30) { nodes { id author { login } body submittedAt url state } }
+  commits(last: 1) {
+    nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+      __typename
+      ... on CheckRun { name conclusion status detailsUrl databaseId checkSuite { app { slug } } }
+      ... on StatusContext { context state targetUrl }
+    } } } } }
+  }
+`;
+
+type Author = { login: string } | null;
+type RawComment = { id: string; author: Author; body: string; createdAt: string; url: string };
+type RawPull = {
+  number: number;
+  title: string;
+  url: string;
+  body: string;
+  isDraft: boolean;
+  headRefName: string;
+  baseRefName: string;
+  headRefOid: string;
+  mergeable: string;
+  mergeStateStatus: string;
+  reviewDecision: string | null;
+  author: Author;
+  repository: { owner: { login: string }; name: string };
+  reviewThreads: {
+    nodes: Array<{
+      id: string;
+      isResolved: boolean;
+      isOutdated: boolean;
+      path: string;
+      line: number | null;
+      comments: { nodes: Array<RawComment> };
+    }>;
+  };
+  comments: { nodes: Array<RawComment> };
+  reviews: { nodes: Array<{ id: string; author: Author; body: string; submittedAt: string; url: string; state: string }> };
+  commits: {
+    nodes: Array<{
+      commit: {
+        statusCheckRollup: {
+          contexts: {
+            nodes: Array<
+              | {
+                  __typename: "CheckRun";
+                  name: string;
+                  conclusion: string | null;
+                  status: string;
+                  detailsUrl: string | null;
+                  databaseId: number;
+                  checkSuite: { app: { slug: string } | null } | null;
+                }
+              | { __typename: "StatusContext"; context: string; state: string; targetUrl: string | null }
+            >;
+          };
+        } | null;
+      };
+    }>;
+  };
+};
+
+const comment = (c: RawComment): Comment => ({
+  id: c.id,
+  author: c.author?.login ?? "ghost",
+  body: c.body,
+  createdAt: c.createdAt,
+  url: c.url,
+});
+
+const toSnapshot = (pull: RawPull): PullSnapshot => ({
+  number: pull.number,
+  title: pull.title,
+  url: pull.url,
+  body: pull.body,
+  author: pull.author?.login ?? "ghost",
+  isDraft: pull.isDraft,
+  owner: pull.repository.owner.login,
+  repo: pull.repository.name,
+  headRefName: pull.headRefName,
+  baseRefName: pull.baseRefName,
+  headSha: pull.headRefOid,
+  mergeable: pull.mergeable,
+  mergeStateStatus: pull.mergeStateStatus,
+  reviewDecision: pull.reviewDecision,
+  threads: pull.reviewThreads.nodes.map((t) => ({
+    id: t.id,
+    isResolved: t.isResolved,
+    isOutdated: t.isOutdated,
+    path: t.path,
+    line: t.line,
+    comments: t.comments.nodes.map(comment),
+  })),
+  comments: [
+    ...pull.comments.nodes.map(comment),
+    ...pull.reviews.nodes
+      .filter((r) => r.body.trim())
+      .map((r) => ({
+        id: r.id,
+        author: r.author?.login ?? "ghost",
+        body: r.state === "CHANGES_REQUESTED" ? `(Requested changes) ${r.body}` : r.body,
+        createdAt: r.submittedAt,
+        url: r.url,
+      })),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  checks: (pull.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []).map((c) =>
+    c.__typename === "CheckRun"
+      ? {
+          name: c.name,
+          state: c.status === "COMPLETED" ? (c.conclusion ?? "NEUTRAL") : "PENDING",
+          url: c.detailsUrl,
+          jobId: c.checkSuite?.app?.slug === "github-actions" ? c.databaseId : null,
+        }
+      : { name: c.context, state: c.state, url: c.targetUrl, jobId: null }
+  ),
+});
+
+const search = async (token: string, query: string) => {
+  const data = await graphql<{ search: { nodes: Array<RawPull | Record<string, never>> } }>(
+    token,
+    `query($q: String!) { search(query: $q, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PULL_FIELDS} } } } }`,
+    { q: query }
+  );
+  return data.search.nodes.filter((n): n is RawPull => "number" in n).map(toSnapshot);
+};
+
+const repoQualifiers = (repos: Array<{ owner: string; name: string }>) =>
+  repos.map((r) => `repo:${r.owner}/${r.name}`).join(" ");
+
+// GitHub limits the search query length: batch the repositories
+const inBatches = async (repos: Array<{ owner: string; name: string }>, fetch: (qualifiers: string) => Promise<Array<PullSnapshot>>) => {
+  const results: Array<PullSnapshot> = [];
+  for (let i = 0; i < repos.length; i += 10) {
+    results.push(...(await fetch(repoQualifiers(repos.slice(i, i + 10)))));
+  }
+  return results;
+};
+
+export const fetchAuthoredPulls = (token: string, repos: Array<{ owner: string; name: string }>) =>
+  inBatches(repos, (q) => search(token, `is:pr is:open archived:false author:@me ${q}`));
+
+export const fetchReviewRequests = (token: string, repos: Array<{ owner: string; name: string }>) =>
+  inBatches(repos, (q) => search(token, `is:pr is:open archived:false review-requested:@me ${q}`));
+
+const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
+const isBot = (login: string) => login.endsWith("[bot]");
+
+export const failingChecks = (pull: PullSnapshot) => pull.checks.filter((c) => FAILED.has(c.state));
+
+/** Threads whose last word isn't the user's */
+export const pendingThreads = (pull: PullSnapshot, login: string) =>
+  pull.threads.filter((t) => !t.isResolved && t.comments.length > 0 && t.comments.at(-1)!.author !== login);
+
+/** Conversation comments from humans since the user last spoke */
+export const pendingComments = (pull: PullSnapshot, login: string) => {
+  const lastOwn = pull.comments.findLastIndex((c) => c.author === login);
+  return pull.comments.slice(lastOwn + 1).filter((c) => c.author !== login && !isBot(c.author));
+};
+
+/** What needs doing on one of the user's PRs, and a hash of it to detect changes */
+export const analyzeAuthored = (pull: PullSnapshot, login: string) => {
+  const threads = pendingThreads(pull, login);
+  const comments = pendingComments(pull, login);
+  const failing = failingChecks(pull);
+  const conflicting = pull.mergeable === "CONFLICTING";
+
+  const reasons = [
+    ...(threads.length ? [`${threads.length} unresolved review thread${threads.length > 1 ? "s" : ""}`] : []),
+    ...(comments.length ? [`${comments.length} new comment${comments.length > 1 ? "s" : ""}`] : []),
+    ...(failing.length ? [`CI failing: ${failing.map((c) => c.name).join(", ")}`] : []),
+    ...(conflicting ? [`Merge conflicts with ${pull.baseRefName}`] : []),
+  ];
+
+  const fingerprint = hash({
+    head: pull.headSha,
+    threads: threads.map((t) => t.comments.at(-1)!.id),
+    comments: comments.map((c) => c.id),
+    failing: failing.map((c) => c.name),
+    conflicting,
+  });
+
+  return { reasons, fingerprint, conflicting, actionable: reasons.length > 0 };
+};
+
+/** The user's PR can be merged right now, as far as GitHub is concerned */
+export const canMerge = (pull: PullSnapshot) => !pull.isDraft && pull.mergeStateStatus === "CLEAN";
+
+export const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);

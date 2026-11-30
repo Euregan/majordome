@@ -1,0 +1,193 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { contextDir, repoDir, worktreeDir } from "./paths";
+
+const run = promisify(execFile);
+
+export type GitAuth = { token: string };
+
+/**
+ * The GitHub token is passed per command as an HTTP header, never written to
+ * the repository config, so Claude (which runs in the worktrees) can't read it.
+ */
+const authArgs = (auth?: GitAuth) =>
+  auth
+    ? [
+        "-c",
+        "credential.helper=",
+        "-c",
+        `http.https://github.com/.extraheader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${auth.token}`).toString("base64")}`,
+      ]
+    : [];
+
+type GitOptions = { auth?: GitAuth; allowFailure?: boolean };
+
+export function git(cwd: string, args: Array<string>, options: GitOptions & { allowFailure: true }): Promise<string | null>;
+export function git(cwd: string, args: Array<string>, options?: GitOptions & { allowFailure?: false }): Promise<string>;
+export async function git(cwd: string, args: Array<string>, options: GitOptions = {}): Promise<string | null> {
+  try {
+    const { stdout } = await run("git", [...authArgs(options.auth), ...args], {
+      cwd,
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    return stdout;
+  } catch (error) {
+    if (options.allowFailure) return null;
+    const { stderr, message } = error as { stderr?: string; message: string };
+    throw new Error(`git ${args[0]} failed: ${stderr?.trim() || message}`);
+  }
+}
+
+type Repo = { owner: string; name: string };
+
+/** A bare clone per repository, shared by the items' worktrees */
+export const ensureClone = async (repo: Repo, auth: GitAuth) => {
+  const dir = repoDir(repo.owner, repo.name);
+  if (!existsSync(dir)) {
+    await mkdir(path.dirname(dir), { recursive: true });
+    await git(path.dirname(dir), ["clone", "--bare", `https://github.com/${repo.owner}/${repo.name}.git`, dir], { auth });
+    // Bare clones map branches to refs/heads; track them as remote branches instead,
+    // so the local branches used by worktrees don't clash with fetches
+    await git(dir, ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+  }
+  await git(dir, ["fetch", "origin", "--prune"], { auth });
+  return dir;
+};
+
+const resetWorktree = async (worktree: string, target: string) => {
+  await git(worktree, ["merge", "--abort"], { allowFailure: true });
+  await git(worktree, ["reset", "--hard", target]);
+  await git(worktree, ["clean", "-fd"]);
+};
+
+const addOrReset = async (clone: string, worktree: string, target: string, branch: string | null) => {
+  if (existsSync(path.join(worktree, ".git"))) {
+    if (branch) await git(worktree, ["checkout", "-B", branch, target], { allowFailure: true });
+    await resetWorktree(worktree, target);
+    return;
+  }
+  await rm(worktree, { recursive: true, force: true });
+  await git(clone, ["worktree", "prune"]);
+  await mkdir(path.dirname(worktree), { recursive: true });
+  await git(
+    clone,
+    branch ? ["worktree", "add", "--force", "-B", branch, worktree, target] : ["worktree", "add", "--force", "--detach", worktree, target]
+  );
+};
+
+export type WorktreeSpec =
+  // The user's own PR: work on its branch, optionally merging the base to resolve conflicts
+  | { kind: "branch"; branch: string; mergeBase?: string }
+  // Someone else's PR (possibly from a fork): a detached checkout of its head
+  | { kind: "pull"; number: number }
+  // A new branch from the default branch, for a triage fix
+  | { kind: "new-branch"; branch: string; from: string };
+
+export type PreparedWorktree = { path: string; conflicts: Array<string> };
+
+const CONFLICTS_FILE = "conflicts.json";
+
+/** Checks out a clean worktree for an item, discarding any previous proposal */
+export const prepareWorktree = async (itemId: string, repo: Repo, spec: WorktreeSpec, auth: GitAuth): Promise<PreparedWorktree> => {
+  const clone = await ensureClone(repo, auth);
+  const worktree = worktreeDir(itemId);
+  const context = contextDir(itemId);
+  await rm(context, { recursive: true, force: true });
+  await mkdir(context, { recursive: true });
+
+  let conflicts: Array<string> = [];
+
+  if (spec.kind === "pull") {
+    const ref = `refs/majordome/pr-${spec.number}`;
+    await git(clone, ["fetch", "origin", `+pull/${spec.number}/head:${ref}`], { auth });
+    await addOrReset(clone, worktree, ref, null);
+  } else if (spec.kind === "branch") {
+    await addOrReset(clone, worktree, `origin/${spec.branch}`, spec.branch);
+    if (spec.mergeBase) {
+      // Leaves conflict markers for Claude; Majordome commits the merge on approval
+      await git(worktree, ["merge", "--no-commit", "--no-ff", `origin/${spec.mergeBase}`], { allowFailure: true });
+      conflicts = (await git(worktree, ["diff", "--name-only", "--diff-filter=U"])).split("\n").filter(Boolean);
+    }
+  } else {
+    await addOrReset(clone, worktree, `origin/${spec.from}`, spec.branch);
+  }
+
+  await writeFile(path.join(context, CONFLICTS_FILE), JSON.stringify(conflicts));
+  return { path: worktree, conflicts };
+};
+
+export type FileDiff = { path: string; status: string; patch: string };
+
+const untrackedPatch = async (worktree: string, file: string) => {
+  const content = await readFile(path.join(worktree, file), "utf8").catch(() => "");
+  if (content.includes("\0")) return `Binary file ${file}`;
+  const lines = content.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return [`--- /dev/null`, `+++ b/${file}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)].join("\n");
+};
+
+/**
+ * What changed in the worktree since HEAD. During a merge, only the files that
+ * conflicted or that Claude changed afterwards, not everything the base brings in.
+ */
+export const worktreeDiff = async (itemId: string): Promise<Array<FileDiff>> => {
+  const worktree = worktreeDir(itemId);
+  if (!existsSync(path.join(worktree, ".git"))) return [];
+
+  const merging = (await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { allowFailure: true })) !== null;
+  const untracked = (await git(worktree, ["ls-files", "--others", "--exclude-standard"])).split("\n").filter(Boolean);
+
+  let tracked: Array<{ path: string; status: string }>;
+  if (merging) {
+    const conflicts: Array<string> = JSON.parse(
+      await readFile(path.join(contextDir(itemId), CONFLICTS_FILE), "utf8").catch(() => "[]")
+    );
+    const unstaged = (await git(worktree, ["diff", "--name-only"])).split("\n").filter(Boolean);
+    tracked = [...new Set([...conflicts, ...unstaged])].map((file) => ({ path: file, status: "merged" }));
+  } else {
+    tracked = (await git(worktree, ["diff", "HEAD", "--name-status"]))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [code, ...paths] = line.split("\t");
+        const status = { A: "added", D: "deleted", M: "modified", R: "renamed" }[code[0]] ?? "modified";
+        return { path: paths.at(-1)!, status };
+      });
+  }
+
+  const diffs: Array<FileDiff> = [];
+  for (const file of tracked) {
+    diffs.push({ ...file, patch: await git(worktree, ["diff", "HEAD", "--", file.path]) });
+  }
+  for (const file of untracked) {
+    diffs.push({ path: file, status: "untracked", patch: await untrackedPatch(worktree, file) });
+  }
+  return diffs;
+};
+
+export type Author = { name: string; email: string };
+
+/** Stages everything, commits as the user and pushes. Returns false when there was nothing to commit. */
+export const commitAndPush = async (itemId: string, branch: string, message: string, author: Author, auth: GitAuth) => {
+  const worktree = worktreeDir(itemId);
+  await git(worktree, ["add", "-A"]);
+
+  const merging = (await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { allowFailure: true })) !== null;
+  const staged = (await git(worktree, ["diff", "--cached", "--name-only"])).trim() !== "";
+  if (!staged && !merging) return false;
+
+  await git(worktree, ["-c", `user.name=${author.name}`, "-c", `user.email=${author.email}`, "commit", "-m", message]);
+  await git(worktree, ["push", "origin", `HEAD:refs/heads/${branch}`], { auth });
+  return true;
+};
+
+export const removeWorktree = async (itemId: string, repo: Repo) => {
+  const clone = repoDir(repo.owner, repo.name);
+  await rm(worktreeDir(itemId), { recursive: true, force: true });
+  await rm(contextDir(itemId), { recursive: true, force: true });
+  if (existsSync(clone)) await git(clone, ["worktree", "prune"], { allowFailure: true });
+};

@@ -1,0 +1,226 @@
+scalar Date
+
+enum WorkItemKind {
+  AUTHORED_PR
+  REVIEW_REQUEST
+  TRIAGE_ISSUE
+}
+
+enum WorkItemStatus {
+  WATCHING
+  QUEUED
+  RUNNING
+  READY
+  APPLYING
+  DONE
+  FAILED
+  DISMISSED
+  CLOSED
+}
+
+enum RunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum ReviewEvent {
+  COMMENT
+  APPROVE
+  REQUEST_CHANGES
+}
+
+type GithubConnection {
+  login: String!
+  name: String
+  "Commits are authored with this email"
+  email: String
+}
+
+type LinearConnection {
+  name: String!
+  organization: String!
+}
+
+type Connections {
+  github: GithubConnection
+  linear: LinearConnection
+  "Whether Claude Code has credentials (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY)"
+  claude: Boolean!
+}
+
+type Repository {
+  id: ID!
+  owner: String!
+  name: String!
+  defaultBranch: String!
+  enabled: Boolean!
+}
+
+type LinearTeam {
+  id: ID!
+  key: String!
+  name: String!
+  enabled: Boolean!
+  repository: Repository
+}
+
+type Guideline {
+  id: ID!
+  title: String!
+  body: String!
+  "Applies to every kind of work when null"
+  kind: WorkItemKind
+  "Applies to every repository when null"
+  repository: Repository
+  enabled: Boolean!
+  updatedAt: Date!
+}
+
+"A reply to a review thread or a PR conversation comment"
+type Reply {
+  "Review thread node id, or null for a top-level PR comment"
+  threadId: String
+  "What the reply answers, quoted from the thread"
+  context: String!
+  body: String!
+  resolve: Boolean!
+}
+
+type ReviewComment {
+  path: String!
+  line: Int!
+  body: String!
+}
+
+type Proposal {
+  summary: String!
+  commitMessage: String
+  replies: [Reply!]!
+  reviewEvent: ReviewEvent
+  reviewBody: String
+  reviewComments: [ReviewComment!]!
+  prTitle: String
+  prBody: String
+}
+
+type FileDiff {
+  path: String!
+  "added, modified, deleted, renamed, untracked"
+  status: String!
+  patch: String!
+}
+
+type RunEvent {
+  id: ID!
+  at: Date!
+  type: String!
+  text: String!
+}
+
+type Run {
+  id: ID!
+  status: RunStatus!
+  trigger: String!
+  feedback: String
+  costUsd: Float
+  error: String
+  startedAt: Date!
+  finishedAt: Date
+  events: [RunEvent!]!
+}
+
+type WorkItem {
+  id: ID!
+  kind: WorkItemKind!
+  status: WorkItemStatus!
+  title: String!
+  url: String!
+  repository: Repository!
+  "PR number"
+  number: Int
+  "Linear identifier, e.g. ENG-123"
+  identifier: String
+  branch: String
+  "Your PR is approved, green and conflict-free: GitHub would let you merge it now"
+  canMerge: Boolean!
+  "APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when no review is required"
+  reviewDecision: String
+  reasons: [String!]!
+  proposal: Proposal
+  "Uncommitted changes in the item's worktree"
+  diff: [FileDiff!]!
+  worktreePath: String
+  runs: [Run!]!
+  error: String
+  createdAt: Date!
+  updatedAt: Date!
+}
+
+input ReplyInput {
+  threadId: String
+  context: String!
+  body: String!
+  resolve: Boolean!
+}
+
+input ReviewCommentInput {
+  path: String!
+  line: Int!
+  body: String!
+}
+
+input ProposalInput {
+  summary: String!
+  commitMessage: String
+  replies: [ReplyInput!]!
+  reviewEvent: ReviewEvent
+  reviewBody: String
+  reviewComments: [ReviewCommentInput!]!
+  prTitle: String
+  prBody: String
+}
+
+type Query {
+  connections: Connections!
+  repositories: [Repository!]!
+  "Repositories the GitHub token can access, to pick from"
+  availableRepositories(search: String): [String!]!
+  linearTeams: [LinearTeam!]!
+  guidelines: [Guideline!]!
+  "Open items first. Closed and done items are included when `all` is true"
+  workItems(all: Boolean): [WorkItem!]!
+  workItem(id: ID!): WorkItem
+  setting(key: String!): String
+}
+
+type Mutation {
+  connectGithub(token: String!, email: String): Connections!
+  connectLinear(apiKey: String!): Connections!
+  disconnect(service: String!): Connections!
+  setSetting(key: String!, value: String!): String
+
+  addRepository(fullName: String!): Repository!
+  updateRepository(id: ID!, enabled: Boolean, defaultBranch: String): Repository!
+  removeRepository(id: ID!): Boolean!
+
+  "Fetches the teams of the connected Linear workspace"
+  syncLinearTeams: [LinearTeam!]!
+  updateLinearTeam(id: ID!, enabled: Boolean, repositoryId: ID): LinearTeam!
+
+  saveGuideline(id: ID, title: String!, body: String!, kind: WorkItemKind, repositoryId: ID, enabled: Boolean!): Guideline!
+  deleteGuideline(id: ID!): Boolean!
+
+  "Polls GitHub and Linear now"
+  refresh: Boolean!
+  "Queues a new Claude run, optionally with feedback on the current proposal"
+  runItem(id: ID!, feedback: String): WorkItem!
+  cancelRun(id: ID!): WorkItem!
+  "Saves the user's edits to the proposal"
+  updateProposal(id: ID!, proposal: ProposalInput!): WorkItem!
+  "Commits, pushes and posts the proposal"
+  approve(id: ID!): WorkItem!
+  "Drops the proposal and resets the worktree"
+  dismiss(id: ID!): WorkItem!
+}

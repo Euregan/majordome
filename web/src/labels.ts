@@ -1,0 +1,65 @@
+export const KIND_LABELS = {
+  AUTHORED_PR: "Update my PR",
+  REVIEW_REQUEST: "Review a PR",
+  TRIAGE_ISSUE: "New PR from triage",
+} as const;
+
+export const STATUS_LABELS = {
+  WATCHING: "Watching",
+  QUEUED: "Queued",
+  RUNNING: "Claude is working",
+  READY: "Ready for review",
+  APPLYING: "Applying",
+  DONE: "Done",
+  FAILED: "Failed",
+  DISMISSED: "Dismissed",
+  CLOSED: "Closed",
+  // Display only: one of your PRs with nothing for Claude to do, waiting on reviewers
+  WAITING_APPROVAL: "Waiting for approval",
+} as const;
+
+import { theme } from "./theme.css";
+
+export const STATUS_COLORS: Record<keyof typeof STATUS_LABELS, string> = {
+  WATCHING: theme.color.foreground.subtle,
+  QUEUED: theme.color.foreground.warning,
+  RUNNING: theme.color.foreground.active,
+  READY: theme.color.foreground.positive,
+  APPLYING: theme.color.foreground.active,
+  DONE: theme.color.foreground.subtle,
+  FAILED: theme.color.foreground.negative,
+  DISMISSED: theme.color.foreground.subtle,
+  CLOSED: theme.color.foreground.subtle,
+  WAITING_APPROVAL: theme.color.foreground.warning,
+};
+
+export type DisplayStatus = keyof typeof STATUS_LABELS;
+
+/** The workflow status, except your idle PRs that GitHub says still need an approving review */
+export const displayStatus = (item: {
+  kind: keyof typeof KIND_LABELS;
+  status: Exclude<DisplayStatus, "WAITING_APPROVAL">;
+  reviewDecision: string | null;
+  canMerge: boolean;
+}): DisplayStatus =>
+  item.kind === "AUTHORED_PR" &&
+  ["WATCHING", "DISMISSED", "DONE"].includes(item.status) &&
+  item.reviewDecision === "REVIEW_REQUIRED" &&
+  !item.canMerge
+    ? "WAITING_APPROVAL"
+    : item.status;
+
+export const timeAgo = (date: Date) => {
+  const seconds = Math.round((Date.now() - date.getTime()) / 1000);
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
+};
+
+/** What approving does, in one line */
+export const outcome = (item: { kind: keyof typeof KIND_LABELS; number?: number | null; identifier?: string | null; branch?: string | null }) => {
+  if (item.kind === "AUTHORED_PR") return `Approving pushes to your existing PR #${item.number} (${item.branch}) and posts your replies.`;
+  if (item.kind === "REVIEW_REQUEST") return `Approving submits your review on #${item.number}. No code is pushed.`;
+  return `Approving opens a new draft PR for ${item.identifier} from branch ${item.branch}.`;
+};

@@ -1,0 +1,52 @@
+import { globalStyle, style } from "@vanilla-extract/css";
+import { theme } from "./theme.css";
+
+export const app = style({
+  fontFamily: theme.font.main,
+  color: theme.color.foreground.default,
+  maxWidth: 1100,
+  margin: "0 auto",
+  padding: theme.spacing.large,
+  display: "flex",
+  flexDirection: "column",
+  gap: theme.spacing.large,
+  "@media": { "screen and (max-width: 600px)": { padding: theme.spacing.medium } },
+});
+
+export const nav = style({
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.tiny,
+  flexWrap: "wrap",
+});
+
+export const brand = style({
+  fontWeight: 700,
+  marginRight: "auto",
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.small,
+  color: "inherit",
+  textDecoration: "none",
+});
+
+export const link = style({
+  color: theme.color.foreground.subtle,
+  textDecoration: "none",
+  padding: "6px 10px",
+  borderRadius: 6,
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  ":hover": { background: theme.color.background.hover },
+});
+
+export const activeLink = style([
+  link,
+  { color: theme.color.foreground.active, background: theme.color.background.hover },
+]);
+
+globalStyle("body", { margin: 0, background: theme.color.background.page });
+globalStyle("h1, h2, h3, h4, h5, h6", { margin: 0 });
+globalStyle("h1", { fontSize: 24 });
+globalStyle("h2", { fontSize: 17 });

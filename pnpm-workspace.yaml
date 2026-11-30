@@ -1,0 +1,11 @@
+packages:
+  - api
+  - web
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "@prisma/engines"
+  - "@swc/core"
+  - esbuild
+  - prisma
+ignoredBuiltDependencies:
+  - fsevents

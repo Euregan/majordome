@@ -1,0 +1,64 @@
+# Majordome
+
+A local butler for your pull requests. Majordome watches GitHub and Linear, runs Claude Code on your machine whenever something needs doing, and lays the result out for you to review. Nothing is committed, pushed or posted until you approve it.
+
+| It watches | Claude Code prepares | When you approve, Majordome |
+| --- | --- | --- |
+| **Your PRs**: unresolved review threads, new comments, failing CI, merge conflicts | Code changes in a worktree + a commit message + replies for each thread | Commits in your name, pushes, posts the replies, resolves the threads you ticked |
+| **PRs where you're a requested reviewer**, on every new push | A review: verdict, summary, inline comments (read-only, no file changes) | Submits the review |
+| **Your Linear teams' triage queue** | A fix on Linear's branch name for the issue, + PR title and description | Commits, pushes, opens a draft PR, comments the link on the issue |
+
+In the web app you can edit every reply, comment and message before approving, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), or dismiss.
+
+**Guidelines** (web app → Guidelines) are appended to Claude Code's system prompt, on top of each repository's own `CLAUDE.md`. Scope each one to all work or one kind (my PRs / reviews / triage), and to all repositories or one.
+
+## Running it
+
+```sh
+cp .env.example .env   # then paste a token from `claude setup-token` (or set ANTHROPIC_API_KEY)
+docker compose up
+```
+
+Open http://localhost:5180 → Settings:
+
+1. **GitHub**: a personal access token (classic with `repo` + `user:email`, or fine-grained with read/write contents and pull requests, read checks and actions).
+2. **Repositories** to watch.
+3. **Linear** (optional): a personal API key, then tick the teams to watch and the repository each team's fixes go to.
+
+Both ports listen on 127.0.0.1 only; there's no login.
+
+## How it works
+
+The stack is a pnpm workspace sharing one GraphQL schema (`schema.graphql`):
+
+- **api/**: Express 5 + [enodia](https://github.com/euregan/enodia) GraphQL + Prisma (Postgres) + the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk)
+- **web/**: Vite + React 19 + vanilla-extract + wouter, with the enodia-generated hooks
+
+| File | Role |
+| --- | --- |
+| `api/src/watcher.ts` | Polls GitHub (search API) and Linear every minute. Each item gets a fingerprint of what needs doing (thread ids, failing checks, conflict, head sha); a new fingerprint queues a Claude run. A proposal waiting for you is never overwritten: it's flagged as outdated instead. |
+| `api/src/scheduler.ts` | Starts queued runs, 2 at a time by default |
+| `api/src/claude/run.ts` | Prepares the worktree, runs Claude Code, stores the structured proposal |
+| `api/src/claude/prompts.ts` | Task prompts, the rules appended to the system prompt, output JSON schemas, context files (PR threads, CI log tails, Linear issue) |
+| `api/src/git.ts` | One bare clone per repository, one worktree per item, diffs, commit & push |
+| `api/src/actions.ts` | Approval: commit/push, replies, thread resolution, reviews, draft PRs |
+
+Under `data/` (gitignored): `repos/` (bare clones), `worktrees/<item>` (where Claude works), `context/<item>` (files Claude reads), `claude-home/` (Claude Code's sessions, so revisions can resume).
+
+### Keeping Claude's hands off git
+
+- The GitHub token is only ever passed to git as a per-command HTTP header, never stored in a repo config or given to Claude. Claude's process gets a minimal environment (no database URL, no tokens other than its own).
+- `git commit/add/push/reset/checkout/merge/...` and `gh` are in Claude Code's disallowed tools, and the system prompt says why. After each run Majordome undoes any commit and unstages everything anyway.
+- Reviews run with Edit/Write disabled.
+- For merge conflicts, Majordome itself runs `git merge --no-commit origin/<base>` before Claude starts; Claude resolves the markers, and the merge commit is made on approval.
+- Claude Code runs with permission prompts bypassed (nobody is there to answer them), inside the api container as a non-root user. It loads the repository's project settings and `CLAUDE.md`, not your machine's user settings.
+
+## Development
+
+Install dependencies from inside a container (`docker run --rm -v "$PWD":/w -w /w node:24 sh -c "corepack enable && pnpm install"`, then `chown` back): installing on the NixOS host skips the glibc native bindings that Vite/Prisma need.
+
+Generated files (`api/src/graphql.ts`, `api/src/generated/`, `web/src/api.ts`) are gitignored.
+
+- After changing `schema.graphql`: `docker compose exec api npx enodia` and `docker compose exec web npx enodia`
+- After changing `api/prisma/schema.prisma`: `docker compose exec api npx prisma migrate dev --name <name>`
+- Checks: `docker compose exec api sh -c "npx tsc --noEmit && npx vitest run"`, `docker compose exec web sh -c "npx tsc -b && npx eslint ."`

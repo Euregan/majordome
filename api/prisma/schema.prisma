@@ -1,0 +1,138 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Key/value store: tokens (github.token, linear.apiKey), the GitHub identity, Claude options
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model Repository {
+  id            String       @id @default(cuid())
+  owner         String
+  name          String
+  defaultBranch String       @default("main")
+  enabled       Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  items         WorkItem[]
+  guidelines    Guideline[]
+  linearTeams   LinearTeam[]
+
+  @@unique([owner, name])
+}
+
+// A Linear team whose triage queue is watched. Fixes are prepared in `repository`.
+model LinearTeam {
+  id           String      @id // Linear team id
+  key          String
+  name         String
+  enabled      Boolean     @default(true)
+  repositoryId String?
+  repository   Repository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+}
+
+enum WorkItemKind {
+  AUTHORED_PR
+  REVIEW_REQUEST
+  TRIAGE_ISSUE
+}
+
+enum WorkItemStatus {
+  WATCHING // Nothing to do right now
+  QUEUED // Waiting for a Claude run
+  RUNNING
+  READY // A proposal waits for the user's approval
+  APPLYING // Committing, pushing, posting
+  DONE // Applied
+  FAILED
+  DISMISSED // The user dismissed the proposal; wakes up on the next change
+  CLOSED // The PR or issue went away (merged, closed, left triage)
+}
+
+// Instructions appended to Claude's system prompt. Global when repositoryId is null,
+// for every kind of work when kind is null.
+model Guideline {
+  id           String        @id @default(cuid())
+  title        String
+  body         String
+  kind         WorkItemKind?
+  repositoryId String?
+  repository   Repository?   @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  enabled      Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model WorkItem {
+  id           String         @id @default(cuid())
+  kind         WorkItemKind
+  // PR number (as a string) or Linear issue id
+  externalId   String
+  repositoryId String
+  repository   Repository     @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  title        String
+  url          String
+  // Linear identifier (ENG-123), for triage issues
+  identifier   String?
+  branch       String?
+  baseBranch   String?
+  headSha      String?
+  status       WorkItemStatus @default(WATCHING)
+  // Hash of the last state Claude was run on; a new hash means something changed
+  fingerprint  String?
+  // Latest snapshot from GitHub/Linear (see github/watch.ts, linear/watch.ts)
+  snapshot     Json
+  // Why the current run was started, e.g. "2 unresolved threads, CI failing"
+  reasons      String[]
+  // The structured output of the last successful run, edited by the user before approving
+  proposal     Json?
+  // Instructions for the next run, from the user ("Ask Claude to revise")
+  feedback     String?
+  error        String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  runs         Run[]
+
+  @@unique([kind, repositoryId, externalId])
+}
+
+enum RunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model Run {
+  id         String     @id @default(cuid())
+  workItemId String
+  workItem   WorkItem   @relation(fields: [workItemId], references: [id], onDelete: Cascade)
+  status     RunStatus  @default(RUNNING)
+  trigger    String
+  // Feedback the user gave when asking for a revision
+  feedback   String?
+  sessionId  String?
+  costUsd    Float?
+  error      String?
+  startedAt  DateTime   @default(now())
+  finishedAt DateTime?
+  events     RunEvent[]
+}
+
+model RunEvent {
+  id    String   @id @default(cuid())
+  runId String
+  run   Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  at    DateTime @default(now())
+  // text | tool | result | error | info
+  type  String
+  text  String
+}

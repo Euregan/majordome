@@ -1,0 +1,454 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Link } from "wouter";
+import { ArrowLeft, Check, ExternalLink, Play, Square, Trash2 } from "lucide-react";
+import {
+  useApproveMutation,
+  useCancelRunMutation,
+  useDismissMutation,
+  useRunItemMutation,
+  useUpdateProposalMutation,
+  useWorkItemQuery,
+} from "../api";
+import { Markdown } from "../components/Markdown";
+import { Status } from "../components/Status";
+import { KindBadge } from "../components/Kind";
+import { displayStatus, outcome, timeAgo } from "../labels";
+import { usePoll } from "../poll";
+import * as ui from "../ui.css";
+
+// The diff renderer bundles syntax highlighting: load it only when needed
+const Diff = lazy(() => import("../components/Diff").then((m) => ({ default: m.Diff })));
+
+type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
+
+type Draft = {
+  summary: string;
+  commitMessage: string;
+  replies: Array<{ threadId: string | null; context: string; body: string; resolve: boolean }>;
+  reviewEvent: ReviewEvent;
+  reviewBody: string;
+  reviewComments: Array<{ path: string; line: number; body: string }>;
+  prTitle: string;
+  prBody: string;
+};
+
+
+const Runs = ({
+  runs,
+}: {
+  runs: Array<{
+    id: string;
+    status: string;
+    trigger: string;
+    feedback: string | null;
+    costUsd: number | null;
+    startedAt: Date;
+    events: Array<{ id: string; at: Date; type: string; text: string }>;
+  }>;
+}) => {
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = open ?? runs[0]?.id;
+  return (
+    <section className={ui.card}>
+      <h2>Claude runs</h2>
+      {runs.length === 0 && <p className={ui.subtle}>No run yet.</p>}
+      {runs.map((run) => (
+        <div key={run.id} className={ui.stack}>
+          <div className={ui.spread} style={{ cursor: "pointer" }} onClick={() => setOpen(shown === run.id ? "" : run.id)}>
+            <span>
+              <strong>{run.trigger}</strong>
+              {run.feedback && <span className={ui.subtle}> · “{run.feedback}”</span>}
+            </span>
+            <span className={ui.subtle}>
+              {run.status.toLowerCase()} · {timeAgo(run.startedAt)}
+              {run.costUsd != null && ` · $${run.costUsd.toFixed(2)}`}
+            </span>
+          </div>
+          {shown === run.id && (
+            <div className={ui.stack} style={{ maxHeight: 400, overflowY: "auto" }}>
+              {run.events.map((event) =>
+                event.type === "text" ? (
+                  <Markdown key={event.id}>{event.text}</Markdown>
+                ) : (
+                  <div
+                    key={event.id}
+                    className={event.type === "tool" ? `${ui.mono} ${ui.subtle}` : event.type === "error" ? ui.error : ui.prose}
+                    style={{ fontSize: event.type === "tool" ? 12 : 14 }}
+                  >
+                    {event.type === "tool" ? `→ ${event.text}` : event.text}
+                  </div>
+                )
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+};
+
+export const Item = ({ id }: { id: string }) => {
+  const [, error, item, refetch] = useWorkItemQuery(
+    [
+    "id",
+    "kind",
+    "status",
+    "title",
+    "url",
+    "number",
+    "identifier",
+    "branch",
+    "canMerge",
+    "reviewDecision",
+    "reasons",
+    "error",
+    "worktreePath",
+    { repository: ["owner", "name"] },
+    {
+      proposal: [
+        "summary",
+        "commitMessage",
+        { replies: ["threadId", "context", "body", "resolve"] },
+        "reviewEvent",
+        "reviewBody",
+        { reviewComments: ["path", "line", "body"] },
+        "prTitle",
+        "prBody",
+      ],
+    },
+    { diff: ["path", "status", "patch"] },
+    { runs: ["id", "status", "trigger", "feedback", "costUsd", "error", "startedAt", "finishedAt", { events: ["id", "at", "type", "text"] }] },
+  ],
+    { id }, { fetchPolicy: "cache-and-network" });
+  usePoll(refetch, 3000);
+
+  const after = [() => refetch()];
+  const [runItem, starting, runError] = useRunItemMutation(["id"], after);
+  const [cancelRun] = useCancelRunMutation(["id"], after);
+  const [dismiss, dismissing] = useDismissMutation(["id"], after);
+  const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
+  const [approve, approving, approveError] = useApproveMutation(["id"], after);
+
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [feedback, setFeedback] = useState("");
+
+  const proposal = item?.proposal;
+  useEffect(() => {
+    if (dirty) return;
+    setDraft(
+      proposal
+        ? {
+            summary: proposal.summary,
+            commitMessage: proposal.commitMessage ?? "",
+            replies: proposal.replies.map((r) => ({ ...r })),
+            reviewEvent: proposal.reviewEvent ?? "COMMENT",
+            reviewBody: proposal.reviewBody ?? "",
+            reviewComments: proposal.reviewComments.map((c) => ({ ...c })),
+            prTitle: proposal.prTitle ?? "",
+            prBody: proposal.prBody ?? "",
+          }
+        : null
+    );
+    // Only reset when the server's proposal changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(proposal)]);
+
+  if (error) return <p className={ui.error}>{error.message}</p>;
+  if (!item) return <p className={ui.subtle}>Loading…</p>;
+
+  const edit = (change: Partial<Draft>) => {
+    setDraft((d) => (d ? { ...d, ...change } : d));
+    setDirty(true);
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    await saveProposal({
+      id,
+      proposal: {
+        ...draft,
+        commitMessage: draft.commitMessage || undefined,
+        replies: draft.replies.map((r) => ({ ...r, threadId: r.threadId ?? undefined })),
+        reviewEvent: item.kind === "REVIEW_REQUEST" ? draft.reviewEvent : undefined,
+        reviewBody: draft.reviewBody || undefined,
+        prTitle: draft.prTitle || undefined,
+        prBody: draft.prBody || undefined,
+      },
+    });
+    setDirty(false);
+  };
+
+  const doApprove = async () => {
+    if (dirty) await save();
+    await approve({ id }).catch(() => undefined);
+  };
+
+  const ready = item.status === "READY";
+  const busy = item.status === "RUNNING" || item.status === "QUEUED" || item.status === "APPLYING";
+  const canEdit = ready && !approving;
+  const runs = item.runs;
+
+  return (
+    <div className={ui.page}>
+      <Link href="/" className={ui.subtle}>
+        <span className={ui.row}>
+          <ArrowLeft size={14} /> Inbox
+        </span>
+      </Link>
+
+      <section className={ui.card}>
+        <div className={ui.spread}>
+          <div className={ui.grow}>
+            <div className={ui.row}>
+              <KindBadge kind={item.kind} />
+              <h1 style={{ fontSize: 20 }}>{item.title}</h1>
+            </div>
+            <div className={ui.subtle}>
+              <a href={item.url} target="_blank" rel="noreferrer">
+                {item.repository.owner}/{item.repository.name}
+                {item.number ? ` #${item.number}` : ""}
+                {item.identifier ? ` ${item.identifier}` : ""} <ExternalLink size={12} />
+              </a>
+              {item.branch && <> · <span className={ui.mono}>{item.branch}</span></>}
+              {item.canMerge && <> · <strong>ready to merge</strong></>}
+            </div>
+          </div>
+          <Status status={displayStatus(item)} />
+        </div>
+        {item.reasons.length > 0 && <div className={ui.subtle}>{item.reasons.join(" · ")}</div>}
+        {item.status === "READY" && <div className={ui.subtle}>{outcome(item)}</div>}
+        {item.error && <p className={ui.error}>{item.error}</p>}
+        {runError && <p className={ui.error}>{runError.message}</p>}
+        {approveError && <p className={ui.error}>{approveError.message}</p>}
+
+        <div className={ui.row}>
+          {ready && (
+            <button className={ui.primary} onClick={doApprove} disabled={approving || saving}>
+              <span className={ui.row}>
+                <Check size={14} />
+                {approving
+                  ? "Applying…"
+                  : item.kind === "REVIEW_REQUEST"
+                    ? "Submit review"
+                    : item.kind === "TRIAGE_ISSUE"
+                      ? "Commit & open draft PR"
+                      : "Commit, push & reply"}
+              </span>
+            </button>
+          )}
+          {ready && dirty && (
+            <button onClick={save} disabled={saving}>
+              {saving ? "Saving…" : "Save edits"}
+            </button>
+          )}
+          {busy ? (
+            item.status !== "APPLYING" && (
+              <button onClick={() => cancelRun({ id }).catch(() => undefined)}>
+                <span className={ui.row}>
+                  <Square size={14} /> Stop
+                </span>
+              </button>
+            )
+          ) : (
+            <button onClick={() => runItem({ id }).catch(() => undefined)} disabled={starting}>
+              <span className={ui.row}>
+                <Play size={14} /> {runs.length ? "Run again from scratch" : "Run Claude"}
+              </span>
+            </button>
+          )}
+          {(ready || item.status === "FAILED") && (
+            <button onClick={() => dismiss({ id }).catch(() => undefined)} disabled={dismissing}>
+              <span className={ui.row}>
+                <Trash2 size={14} /> Dismiss
+              </span>
+            </button>
+          )}
+        </div>
+        {item.worktreePath && item.diff.length > 0 && (
+          <p className={ui.subtle}>
+            Worktree: <span className={ui.mono}>{item.worktreePath}</span> (under the project's <code>data/</code> folder; open it in
+            your editor to tweak the changes before approving)
+          </p>
+        )}
+      </section>
+
+      {draft && !ready && (
+        <section className={ui.card}>
+          <h2>{item.status === "WATCHING" ? "Claude checked: nothing to do" : "Claude's last summary"}</h2>
+          <Markdown>{draft.summary}</Markdown>
+        </section>
+      )}
+
+      {draft && ready && (
+        <section className={ui.card}>
+          <h2>Claude's summary</h2>
+          <Markdown>{draft.summary}</Markdown>
+
+          {item.kind !== "REVIEW_REQUEST" && (
+            <label className={ui.field}>
+              Commit message
+              <textarea
+                className={ui.textarea}
+                style={{ minHeight: 50 }}
+                value={draft.commitMessage}
+                disabled={!canEdit}
+                onChange={(e) => edit({ commitMessage: e.target.value })}
+              />
+            </label>
+          )}
+
+          {item.kind === "TRIAGE_ISSUE" && (
+            <>
+              <label className={ui.field}>
+                Pull request title
+                <input value={draft.prTitle} disabled={!canEdit} onChange={(e) => edit({ prTitle: e.target.value })} />
+              </label>
+              <label className={ui.field}>
+                Pull request description
+                <textarea
+                  className={ui.textarea}
+                  style={{ minHeight: 140 }}
+                  value={draft.prBody}
+                  disabled={!canEdit}
+                  onChange={(e) => edit({ prBody: e.target.value })}
+                />
+              </label>
+            </>
+          )}
+
+          {item.kind === "AUTHORED_PR" && (
+            <div className={ui.stack}>
+              <h3 style={{ fontSize: 15 }}>Replies ({draft.replies.length})</h3>
+              {draft.replies.length === 0 && <p className={ui.subtle}>No replies.</p>}
+              {draft.replies.map((reply, index) => (
+                <div key={index} className={`${ui.stack} ${ui.quote}`}>
+                  <div className={ui.subtle}>{reply.threadId ? "Review thread" : "PR conversation"}: “{reply.context}”</div>
+                  <textarea
+                    className={ui.textarea}
+                    value={reply.body}
+                    disabled={!canEdit}
+                    onChange={(e) =>
+                      edit({ replies: draft.replies.map((r, i) => (i === index ? { ...r, body: e.target.value } : r)) })
+                    }
+                  />
+                  <div className={ui.row}>
+                    {reply.threadId && (
+                      <label className={ui.row} style={{ fontSize: 14 }}>
+                        <input
+                          type="checkbox"
+                          checked={reply.resolve}
+                          disabled={!canEdit}
+                          onChange={(e) =>
+                            edit({ replies: draft.replies.map((r, i) => (i === index ? { ...r, resolve: e.target.checked } : r)) })
+                          }
+                        />
+                        Resolve thread
+                      </label>
+                    )}
+                    <button
+                      disabled={!canEdit}
+                      onClick={() => edit({ replies: draft.replies.filter((_, i) => i !== index) })}
+                    >
+                      Don't post
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {item.kind === "REVIEW_REQUEST" && (
+            <div className={ui.stack}>
+              <label className={ui.field}>
+                Verdict
+                <select
+                  value={draft.reviewEvent}
+                  disabled={!canEdit}
+                  onChange={(e) => edit({ reviewEvent: e.target.value as ReviewEvent })}
+                >
+                  <option value="COMMENT">Comment</option>
+                  <option value="APPROVE">Approve</option>
+                  <option value="REQUEST_CHANGES">Request changes</option>
+                </select>
+              </label>
+              <label className={ui.field}>
+                Review comment
+                <textarea
+                  className={ui.textarea}
+                  value={draft.reviewBody}
+                  disabled={!canEdit}
+                  onChange={(e) => edit({ reviewBody: e.target.value })}
+                />
+              </label>
+              <h3 style={{ fontSize: 15 }}>Inline comments ({draft.reviewComments.length})</h3>
+              {draft.reviewComments.map((comment, index) => (
+                <div key={index} className={`${ui.stack} ${ui.quote}`}>
+                  <div className={`${ui.mono} ${ui.subtle}`}>
+                    {comment.path}:{comment.line}
+                  </div>
+                  <textarea
+                    className={ui.textarea}
+                    value={comment.body}
+                    disabled={!canEdit}
+                    onChange={(e) =>
+                      edit({
+                        reviewComments: draft.reviewComments.map((c, i) => (i === index ? { ...c, body: e.target.value } : c)),
+                      })
+                    }
+                  />
+                  <div>
+                    <button
+                      disabled={!canEdit}
+                      onClick={() => edit({ reviewComments: draft.reviewComments.filter((_, i) => i !== index) })}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {ready && (
+            <div className={ui.stack}>
+              <h3 style={{ fontSize: 15 }}>Ask Claude to revise</h3>
+              <textarea
+                className={ui.textarea}
+                placeholder="e.g. Don't change the API, fix it in the client instead"
+                value={feedback}
+                onChange={(e) => setFeedback(e.target.value)}
+              />
+              <div>
+                <button
+                  disabled={!feedback.trim() || starting}
+                  onClick={() =>
+                    runItem({ id, feedback })
+                      .then(() => {
+                        setFeedback("");
+                        setDirty(false);
+                      })
+                      .catch(() => undefined)
+                  }
+                >
+                  Revise
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {item.kind !== "REVIEW_REQUEST" && item.diff.length > 0 && (
+        <section className={ui.card}>
+          <h2>Changes</h2>
+          <Suspense fallback={<p className={ui.subtle}>Loading diff…</p>}>
+            <Diff files={item.diff} />
+          </Suspense>
+        </section>
+      )}
+
+      <Runs runs={runs} />
+    </div>
+  );
+};

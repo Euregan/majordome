@@ -1,0 +1,227 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { db } from "../database";
+import type { Repository, WorkItem, WorkItemKind } from "../generated/prisma";
+import { getJobLog } from "../github/client";
+import { failingChecks, pendingComments, pendingThreads, type PullSnapshot } from "../github/pulls";
+import type { IssueSnapshot } from "../linear/client";
+import { contextDir } from "../paths";
+
+const quote = (text: string) =>
+  text
+    .trim()
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+
+const pullMarkdown = (pull: PullSnapshot) =>
+  [
+    `# PR #${pull.number}: ${pull.title}`,
+    `${pull.url} by @${pull.author}, ${pull.headRefName} → ${pull.baseRefName}`,
+    "",
+    pull.body.trim() || "(no description)",
+    "",
+    "## Review threads",
+    ...pull.threads.flatMap((t) => [
+      "",
+      `### Thread ${t.id} on ${t.path}${t.line ? `:${t.line}` : ""}${t.isResolved ? " (resolved)" : ""}${t.isOutdated ? " (outdated)" : ""}`,
+      ...t.comments.map((c) => `@${c.author} (${c.createdAt}):\n${quote(c.body)}`),
+    ]),
+    "",
+    "## Conversation",
+    ...pull.comments.map((c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`),
+    "",
+    "## Checks",
+    ...pull.checks.map((c) => `- ${c.name}: ${c.state}${c.url ? ` (${c.url})` : ""}`),
+  ].join("\n");
+
+const issueMarkdown = (issue: IssueSnapshot) =>
+  [
+    `# ${issue.identifier}: ${issue.title}`,
+    `${issue.url}, priority: ${issue.priority}${issue.labels.length ? `, labels: ${issue.labels.join(", ")}` : ""}`,
+    "",
+    issue.description.trim() || "(no description)",
+    ...(issue.attachments.length ? ["", "## Attachments", ...issue.attachments.map((a) => `- ${a.title}: ${a.url}`)] : []),
+    "",
+    "## Comments",
+    ...issue.comments.map((c) => `\n${c.author} (${c.createdAt}):\n${quote(c.body)}`),
+  ].join("\n");
+
+/** Guidelines for this kind of work and repository, global ones first */
+export const guidelinesFor = async (kind: WorkItemKind, repositoryId: string) => {
+  const guidelines = await db.guideline.findMany({
+    where: {
+      enabled: true,
+      AND: [{ OR: [{ kind: null }, { kind }] }, { OR: [{ repositoryId: null }, { repositoryId }] }],
+    },
+    orderBy: [{ repositoryId: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
+  });
+  if (guidelines.length === 0) return "";
+  return [
+    "# The user's guidelines",
+    "Follow these guidelines from the user. They take precedence over your defaults.",
+    ...guidelines.map((g) => `\n## ${g.title}\n${g.body.trim()}`),
+  ].join("\n");
+};
+
+export const BASE_RULES = `
+# Working for Majordome
+You run unattended inside Majordome, a local app that watches the user's GitHub pull requests and Linear triage queue.
+Nobody answers questions while you work: make reasonable decisions and explain them in your summary.
+The user reviews everything you produce in Majordome's web app before anything is published.
+
+Hard rules:
+- Never commit, stage, stash, push, reset, rebase, merge or switch branches. Leave your changes as uncommitted edits in the working tree; Majordome stages and commits them in the user's name once they approve.
+- Never post anything to GitHub or Linear yourself. Replies and reviews go in your final structured output.
+- Keep changes focused on the task. Run the project's tests, linters or type checks for what you touched when that's practical.
+- Write replies and review comments as the user would: in the first person, concise, no mention of being an AI or of Majordome.
+`.trim();
+
+type Schema = Record<string, unknown>;
+
+const replySchema: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["threadId", "context", "body", "resolve"],
+  properties: {
+    threadId: { type: ["string", "null"], description: "Review thread id (PRRT_...) to reply to, or null for a top-level PR comment" },
+    context: { type: "string", description: "Short quote of what this reply answers" },
+    body: { type: "string", description: "The reply, in markdown" },
+    resolve: { type: "boolean", description: "Resolve the thread after replying (only when the feedback is fully addressed)" },
+  },
+};
+
+export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
+  AUTHORED_PR: {
+    type: "object",
+    additionalProperties: false,
+    required: ["summary", "commitMessage", "replies"],
+    properties: {
+      summary: { type: "string", description: "What you did and why, for the user (markdown)" },
+      commitMessage: { type: ["string", "null"], description: "Commit message for your changes, or null if you changed nothing" },
+      replies: { type: "array", items: replySchema },
+    },
+  },
+  REVIEW_REQUEST: {
+    type: "object",
+    additionalProperties: false,
+    required: ["summary", "reviewEvent", "reviewBody", "reviewComments"],
+    properties: {
+      summary: { type: "string", description: "Your assessment for the user, including anything you are unsure about (markdown)" },
+      reviewEvent: { type: "string", enum: ["COMMENT", "APPROVE", "REQUEST_CHANGES"] },
+      reviewBody: { type: "string", description: "The review's top-level comment" },
+      reviewComments: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["path", "line", "body"],
+          properties: {
+            path: { type: "string" },
+            line: { type: "integer", description: "Line number in the new version of the file; must be part of the PR's diff" },
+            body: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+  TRIAGE_ISSUE: {
+    type: "object",
+    additionalProperties: false,
+    required: ["summary", "commitMessage", "prTitle", "prBody"],
+    properties: {
+      summary: { type: "string", description: "Root cause, the fix, and how confident you are (markdown)" },
+      commitMessage: { type: ["string", "null"], description: "Commit message, or null if you made no change" },
+      prTitle: { type: "string" },
+      prBody: { type: "string", description: "Pull request description (markdown)" },
+    },
+  },
+};
+
+type ItemWithRepo = WorkItem & { repository: Repository };
+
+/**
+ * Writes the item's context (PR threads, CI logs, issue) next to the worktree
+ * and returns the task prompt.
+ */
+export const buildTask = async (item: ItemWithRepo, login: string, token: string | null, conflicts: Array<string>) => {
+  const dir = contextDir(item.id);
+  await mkdir(dir, { recursive: true });
+  const repo = `${item.repository.owner}/${item.repository.name}`;
+
+  if (item.kind === "TRIAGE_ISSUE") {
+    const issue = item.snapshot as unknown as IssueSnapshot;
+    await writeFile(path.join(dir, "issue.md"), issueMarkdown(issue));
+    return [
+      `A new issue landed in the triage queue of the user's team: ${issue.identifier} "${issue.title}".`,
+      `The issue, its comments and attachments are in ${path.join(dir, "issue.md")}. The working directory is ${repo}, on a fresh branch from ${item.repository.defaultBranch}.`,
+      "",
+      "Investigate it and prepare a fix:",
+      "1. Find the root cause in the code. If the issue is not a bug in this repository, or you can't find the cause with confidence, change nothing and explain what you found and what you would need.",
+      "2. Make the smallest correct fix, with a test when the project has tests for that area.",
+      "3. Return a commit message, and a pull request title and description that explain the cause and the fix.",
+    ].join("\n");
+  }
+
+  const pull = item.snapshot as unknown as PullSnapshot;
+  await writeFile(path.join(dir, "pr.md"), pullMarkdown(pull));
+
+  if (item.kind === "REVIEW_REQUEST") {
+    return [
+      `@${pull.author} asked the user (@${login}) to review PR #${pull.number} "${pull.title}" in ${repo}.`,
+      `The PR's description, existing review threads and checks are in ${path.join(dir, "pr.md")}.`,
+      `The working directory is the PR's head (${pull.headSha}). See the changes with \`git diff origin/${pull.baseRefName}...HEAD\`.`,
+      "",
+      "Review it as a careful senior engineer: correctness, edge cases, security, tests, readability, consistency with the codebase.",
+      "Read the surrounding code, not just the diff. Don't repeat points already raised in existing threads.",
+      "Do not modify any file.",
+      "Return inline comments on lines that are part of the diff, a top-level review comment, and the review event you recommend (APPROVE only when you found nothing blocking).",
+    ].join("\n");
+  }
+
+  // AUTHORED_PR
+  const threads = pendingThreads(pull, login);
+  const comments = pendingComments(pull, login);
+  const failing = failingChecks(pull);
+  const ciDir = path.join(dir, "ci");
+  const logs: Array<string> = [];
+  for (const check of failing) {
+    if (!token || !check.jobId) continue;
+    const log = await getJobLog(token, item.repository.owner, item.repository.name, check.jobId);
+    if (!log) continue;
+    await mkdir(ciDir, { recursive: true });
+    const file = path.join(ciDir, `${check.name.replace(/[^\w.-]+/g, "_")}.log`);
+    await writeFile(file, log);
+    logs.push(file);
+  }
+
+  return [
+    `This is the user's (@${login}) own PR #${pull.number} "${pull.title}" in ${repo}, branch ${pull.headRefName} → ${pull.baseRefName}.`,
+    `Everything about it (description, all review threads with their ids, conversation, checks) is in ${path.join(dir, "pr.md")}.`,
+    "",
+    "Handle what needs attention:",
+    ...(threads.length
+      ? [
+          `- Unresolved review threads waiting on the user: ${threads.map((t) => `${t.id} (${t.path})`).join(", ")}.`,
+          "  For each, change the code if the feedback is right, and draft a reply. If you disagree, don't change the code: reply explaining why, and don't resolve the thread.",
+        ]
+      : []),
+    ...(comments.length
+      ? [`- New conversation comments since the user last commented (from ${[...new Set(comments.map((c) => `@${c.author}`))].join(", ")}). Address them and draft a top-level reply (threadId null) if one is warranted.`]
+      : []),
+    ...(failing.length
+      ? [
+          `- Failing checks: ${failing.map((c) => c.name).join(", ")}.${logs.length ? ` Log tails: ${logs.join(", ")}.` : " No logs could be fetched; reproduce locally."}`,
+          "  Find the cause and fix it. If the failure is flaky or unrelated to this PR, say so in the summary instead.",
+        ]
+      : []),
+    ...(conflicts.length
+      ? [
+          `- ${pull.baseRefName} has been merged into the working tree to resolve conflicts. Conflicting files: ${conflicts.join(", ")}.`,
+          "  Resolve every conflict marker, keeping both sides' intent. Don't run git merge/commit: Majordome concludes the merge.",
+        ]
+      : []),
+    "",
+    "Return a commit message for your changes (null if none) and the replies to post.",
+  ].join("\n");
+};
