@@ -9,6 +9,7 @@ import {
   useUpdateProposalMutation,
   useWorkItemQuery,
 } from "../api";
+import { Avatar } from "../components/Avatar";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
@@ -100,6 +101,7 @@ export const Item = ({ id }: { id: string }) => {
     "branch",
     "canMerge",
     "reviewDecision",
+    "author",
     "reasons",
     "error",
     "worktreePath",
@@ -210,6 +212,12 @@ export const Item = ({ id }: { id: string }) => {
                 {item.number ? ` #${item.number}` : ""}
                 {item.identifier ? ` ${item.identifier}` : ""} <ExternalLink size={12} />
               </a>
+              {item.author && (
+                <>
+                  {" "}
+                  · <Avatar login={item.author} size={16} /> @{item.author}
+                </>
+              )}
               {item.branch && <> · <span className={ui.mono}>{item.branch}</span></>}
               {item.canMerge && <> · <strong>ready to merge</strong></>}
             </div>

@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { Link, Route, Switch } from "wouter";
 import { BookText, ConciergeBell, Inbox as InboxIcon, Monitor, Moon, Settings as SettingsIcon, Sun } from "lucide-react";
 import { useApplyColorMode, useColorModeSetting, type ColorMode } from "./colorMode";
+import { useConnectionsQuery } from "./api";
+import { Avatar } from "./components/Avatar";
 import { Inbox } from "./pages/Inbox";
 import { Item } from "./pages/Item";
 import { Guidelines } from "./pages/Guidelines";
@@ -31,6 +33,16 @@ const ColorModeSwitch = () => {
   );
 };
 
+const Me = () => {
+  const [, , connections] = useConnectionsQuery([{ github: ["login"] }]);
+  const login = connections?.github?.login;
+  return login ? (
+    <Link href="/settings" className={style.link} title={`Connected as @${login}`}>
+      <Avatar login={login} size={22} />
+    </Link>
+  ) : null;
+};
+
 const App = () => {
   useApplyColorMode();
   return (
@@ -49,6 +61,7 @@ const App = () => {
         <SettingsIcon size={16} /> Settings
       </NavLink>
       <ColorModeSwitch />
+      <Me />
     </nav>
     <Switch>
       <Route path="/" component={Inbox} />

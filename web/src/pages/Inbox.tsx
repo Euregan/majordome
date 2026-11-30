@@ -3,16 +3,17 @@ import { Link } from "wouter";
 import { GitMerge, RefreshCw } from "lucide-react";
 import { useConnectionsQuery, useRefreshMutation, useWorkItemsQuery } from "../api";
 import { Status } from "../components/Status";
+import { Avatar } from "../components/Avatar";
 import { KindBadge } from "../components/Kind";
-import { displayStatus, timeAgo, type DisplayStatus } from "../labels";
+import { displayStatus, KIND_LABELS, timeAgo, type DisplayStatus } from "../labels";
 import { usePoll } from "../poll";
 import * as ui from "../ui.css";
 
-type Section = { title: string; statuses: ReadonlyArray<DisplayStatus>; mergeable?: boolean };
+type Section = { title: string; statuses: ReadonlyArray<DisplayStatus>; mergeable?: boolean; filterable?: boolean };
 
 // A mergeable PR shows under "Ready to merge" unless Claude has something for you on it
 const SECTIONS: Array<Section> = [
-  { title: "Needs your review", statuses: ["READY", "FAILED"] },
+  { title: "Needs your review", statuses: ["READY", "FAILED"], filterable: true },
   { title: "Ready to merge", statuses: ["WATCHING", "DISMISSED", "DONE"], mergeable: true },
   { title: "In progress", statuses: ["QUEUED", "RUNNING", "APPLYING"] },
   { title: "Waiting for approval", statuses: ["WAITING_APPROVAL"] },
@@ -46,7 +47,89 @@ const Setup = () => {
   );
 };
 
+type Kind = keyof typeof KIND_LABELS;
+type Filters = { kind: Kind | ""; repository: string; author: string };
+
+const FILTERS_KEY = "majordome.inboxFilters";
+const NO_FILTERS: Filters = { kind: "", repository: "", author: "" };
+
+const storedFilters = (): Filters => {
+  try {
+    return { ...NO_FILTERS, ...JSON.parse(localStorage.getItem(FILTERS_KEY) ?? "{}") };
+  } catch {
+    return NO_FILTERS;
+  }
+};
+
+type FilterableItem = { kind: Kind; author: string | null; repository: { owner: string; name: string } };
+
+const repoName = (item: FilterableItem) => `${item.repository.owner}/${item.repository.name}`;
+
+const matches = (item: FilterableItem, filters: Filters) =>
+  (!filters.kind || item.kind === filters.kind) &&
+  (!filters.repository || repoName(item) === filters.repository) &&
+  (!filters.author || item.author === filters.author);
+
+const FilterBar = ({
+  items,
+  filters,
+  onChange,
+}: {
+  items: Array<FilterableItem>;
+  filters: Filters;
+  onChange: (filters: Filters) => void;
+}) => {
+  const repositories = [...new Set(items.map(repoName))].sort();
+  const authors = [...new Set(items.map((i) => i.author).filter((a): a is string => !!a))].sort();
+  const count = (kind: Kind | "") => items.filter((i) => matches(i, { ...filters, kind })).length;
+  const active = filters.kind || filters.repository || filters.author;
+
+  return (
+    <div className={ui.row}>
+      {(["", ...Object.keys(KIND_LABELS)] as Array<Kind | "">).map((kind) => (
+        <button
+          key={kind || "all"}
+          className={filters.kind === kind ? ui.primary : undefined}
+          onClick={() => onChange({ ...filters, kind })}
+        >
+          {kind ? KIND_LABELS[kind] : "All"} ({count(kind)})
+        </button>
+      ))}
+      {repositories.length > 1 && (
+        <select value={filters.repository} onChange={(e) => onChange({ ...filters, repository: e.target.value })}>
+          <option value="">All repositories</option>
+          {repositories.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+      )}
+      {authors.length > 1 && (
+        <select value={filters.author} onChange={(e) => onChange({ ...filters, author: e.target.value })}>
+          <option value="">All authors</option>
+          {authors.map((a) => (
+            <option key={a} value={a}>
+              @{a}
+            </option>
+          ))}
+        </select>
+      )}
+      {active && <button onClick={() => onChange(NO_FILTERS)}>Clear</button>}
+    </div>
+  );
+};
+
 export const Inbox = () => {
+  const [filters, setFilters] = useState(storedFilters);
+  const changeFilters = (next: Filters) => {
+    setFilters(next);
+    try {
+      localStorage.setItem(FILTERS_KEY, JSON.stringify(next));
+    } catch {
+      // Not persisted in private mode
+    }
+  };
   const [showClosed, setShowClosed] = useState(false);
   const [, error, items, refetch] = useWorkItemsQuery(
     [
@@ -62,6 +145,7 @@ export const Inbox = () => {
       "updatedAt",
       "canMerge",
       "reviewDecision",
+      "author",
       { repository: ["owner", "name"] },
       { proposal: ["summary"] },
     ],
@@ -97,15 +181,19 @@ export const Inbox = () => {
             section.statuses.includes(displayStatus(item)) && (section.mergeable === undefined || item.canMerge === section.mergeable)
         );
         if (sectionItems.length === 0) return null;
+        const shown = section.filterable ? sectionItems.filter((item) => matches(item, filters)) : sectionItems;
         return (
           <section key={section.title} className={ui.card}>
             <h2>{section.title}</h2>
-            {sectionItems.map((item) => (
+            {section.filterable && <FilterBar items={sectionItems} filters={filters} onChange={changeFilters} />}
+            {shown.length === 0 && <p className={ui.subtle}>Nothing matches these filters.</p>}
+            {shown.map((item) => (
               <Link key={item.id} href={`/items/${item.id}`} style={{ color: "inherit", textDecoration: "none" }}>
                 <div className={ui.spread}>
                   <div className={ui.grow}>
                     <div className={ui.row}>
                       <KindBadge kind={item.kind} />
+                      {item.author && <Avatar login={item.author} />}
                       <strong>{item.title}</strong>
                     </div>
                     <div className={ui.subtle}>

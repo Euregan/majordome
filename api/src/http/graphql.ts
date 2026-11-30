@@ -64,6 +64,10 @@ const handler = server()({
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
       return item.kind === "AUTHORED_PR" && canMerge(snapshot);
     },
+    author: (item) => {
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return item.kind === "TRIAGE_ISSUE" ? undefined : snapshot.author;
+    },
     reviewDecision: (item) => {
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
       return item.kind === "TRIAGE_ISSUE" ? undefined : (snapshot.reviewDecision ?? undefined);
