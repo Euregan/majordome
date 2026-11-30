@@ -1,15 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { ArrowLeft, Check, ExternalLink, Play, Square, Trash2 } from "lucide-react";
+import { ArrowLeft, BookPlus, Check, ExternalLink, Play, Square, Trash2 } from "lucide-react";
 import {
   useApproveMutation,
   useCancelRunMutation,
   useDismissMutation,
   useRunItemMutation,
+  useSaveGuidelineMutation,
   useUpdateProposalMutation,
   useWorkItemQuery,
 } from "../api";
 import { Avatar } from "../components/Avatar";
+import { GuidelineEditor } from "../components/GuidelineEditor";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
@@ -122,7 +124,7 @@ export const Item = ({ id }: { id: string }) => {
     "reasons",
     "error",
     "worktreePath",
-    { repository: ["owner", "name"] },
+    { repository: ["id", "owner", "name"] },
     {
       proposal: [
         "summary",
@@ -151,6 +153,9 @@ export const Item = ({ id }: { id: string }) => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [feedbackAsGuideline, setFeedbackAsGuideline] = useState(false);
+  const [addingGuideline, setAddingGuideline] = useState(false);
+  const [saveGuideline] = useSaveGuidelineMutation(["id"]);
 
   const proposal = item?.proposal;
   useEffect(() => {
@@ -289,7 +294,24 @@ export const Item = ({ id }: { id: string }) => {
               </span>
             </button>
           )}
+          <button onClick={() => setAddingGuideline(!addingGuideline)}>
+            <span className={ui.row}>
+              <BookPlus size={14} /> Add guideline
+            </span>
+          </button>
         </div>
+        {addingGuideline && (
+          <div className={ui.stack}>
+            <p className={ui.subtle}>
+              Applies to future runs. Scoped to {item.repository.owner}/{item.repository.name} and this kind of work; widen it if
+              it's a general rule.
+            </p>
+            <GuidelineEditor
+              initial={{ title: "", body: "", kind: item.kind, repositoryId: item.repository.id, enabled: true }}
+              onDone={() => setAddingGuideline(false)}
+            />
+          </div>
+        )}
         {item.worktreePath && item.diff.length > 0 && (
           <p className={ui.subtle}>
             Worktree: <span className={ui.mono}>{item.worktreePath}</span> (under the project's <code>data/</code> folder; open it in
@@ -444,20 +466,34 @@ export const Item = ({ id }: { id: string }) => {
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
               />
-              <div>
+              <div className={ui.row}>
                 <button
                   disabled={!feedback.trim() || starting}
-                  onClick={() =>
-                    runItem({ id, feedback })
+                  onClick={async () => {
+                    if (feedbackAsGuideline) {
+                      const firstLine = feedback.trim().split("\n")[0];
+                      await saveGuideline({
+                        title: firstLine.length > 60 ? `${firstLine.slice(0, 57)}…` : firstLine,
+                        body: feedback.trim(),
+                        repositoryId: item.repository.id,
+                        enabled: true,
+                      }).catch(() => undefined);
+                    }
+                    await runItem({ id, feedback })
                       .then(() => {
                         setFeedback("");
+                        setFeedbackAsGuideline(false);
                         setDirty(false);
                       })
-                      .catch(() => undefined)
-                  }
+                      .catch(() => undefined);
+                  }}
                 >
                   Revise
                 </button>
+                <label className={ui.row} style={{ fontSize: 14 }}>
+                  <input type="checkbox" checked={feedbackAsGuideline} onChange={(e) => setFeedbackAsGuideline(e.target.checked)} />
+                  Also save as a guideline for {item.repository.owner}/{item.repository.name}
+                </label>
               </div>
             </div>
           )}
