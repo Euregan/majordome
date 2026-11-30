@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { ArrowLeft, BellDot, BookPlus, Check, ExternalLink, Play, Square, Trash2 } from "lucide-react";
+import { ArrowLeft, BellDot, BookPlus, Check, EyeOff, ExternalLink, Play, Square, Trash2 } from "lucide-react";
 import {
   useApproveMutation,
   useCancelRunMutation,
   useDismissMutation,
+  useRemoveItemMutation,
   useRunItemMutation,
   useSaveGuidelineMutation,
   useUpdateProposalMutation,
@@ -123,6 +124,7 @@ export const Item = ({ id }: { id: string }) => {
     "author",
     "reasons",
     "outdated",
+    "manual",
     "error",
     "worktreePath",
     { repository: ["id", "owner", "name"] },
@@ -148,6 +150,7 @@ export const Item = ({ id }: { id: string }) => {
   const [runItem, starting, runError] = useRunItemMutation(["id"], after);
   const [cancelRun] = useCancelRunMutation(["id"], after);
   const [dismiss, dismissing] = useDismissMutation(["id"], after);
+  const [removeItem, removing] = useRemoveItemMutation(["id"], after);
   const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
   const [approve, approving, approveError] = useApproveMutation(["id"], after);
 
@@ -243,6 +246,7 @@ export const Item = ({ id }: { id: string }) => {
               )}
               {item.branch && <> · <span className={ui.mono}>{item.branch}</span></>}
               {item.canMerge && <> · <strong>ready to merge</strong></>}
+              {item.manual && <> · added by hand</>}
             </div>
           </div>
           <Status status={displayStatus(item)} />
@@ -310,6 +314,13 @@ export const Item = ({ id }: { id: string }) => {
             <button onClick={() => dismiss({ id }).catch(() => undefined)} disabled={dismissing}>
               <span className={ui.row}>
                 <Trash2 size={14} /> Dismiss
+              </span>
+            </button>
+          )}
+          {item.manual && item.status !== "CLOSED" && !busy && (
+            <button onClick={() => removeItem({ id }).catch(() => undefined)} disabled={removing}>
+              <span className={ui.row}>
+                <EyeOff size={14} /> Stop tracking
               </span>
             </button>
           )}

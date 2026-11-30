@@ -48,6 +48,8 @@ export type IssueSnapshot = {
   // Linear's suggested git branch name; the GitHub integration links PRs using it
   branchName: string;
   priority: string;
+  // Workflow state type: triage, backlog, unstarted, started, completed, canceled
+  state: string;
   teamId: string;
   labels: Array<string>;
   comments: Array<{ author: string; body: string; createdAt: string }>;
@@ -63,6 +65,7 @@ type RawIssue = {
   url: string;
   branchName: string;
   priorityLabel: string;
+  state: { type: string };
   team: { id: string };
   labels: { nodes: Array<{ name: string }> };
   comments: {
@@ -76,6 +79,37 @@ type RawIssue = {
   updatedAt: string;
 };
 
+const ISSUE_FIELDS = `
+  id identifier title description url branchName priorityLabel updatedAt
+  state { type }
+  team { id }
+  labels { nodes { name } }
+  comments(first: 50) { nodes { body createdAt user { name } } }
+  attachments(first: 20) { nodes { title url } }
+`;
+
+const toSnapshot = (issue: RawIssue): IssueSnapshot => ({
+  id: issue.id,
+  identifier: issue.identifier,
+  title: issue.title,
+  description: issue.description ?? "",
+  url: issue.url,
+  branchName: issue.branchName,
+  updatedAt: issue.updatedAt,
+  priority: issue.priorityLabel,
+  state: issue.state.type,
+  teamId: issue.team.id,
+  labels: issue.labels.nodes.map((l) => l.name),
+  comments: issue.comments.nodes
+    .map((c) => ({
+      author: c.user?.name ?? "Linear",
+      body: c.body,
+      createdAt: c.createdAt,
+    }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  attachments: issue.attachments.nodes,
+});
+
 /** Issues waiting in the triage queue of the given teams */
 export const listTriageIssues = async (
   apiKey: string,
@@ -86,37 +120,23 @@ export const listTriageIssues = async (
     apiKey,
     `query($teams: [ID!]) {
       issues(first: 100, filter: { team: { id: { in: $teams } }, state: { type: { eq: "triage" } } }) {
-        nodes {
-          id identifier title description url branchName priorityLabel updatedAt
-          team { id }
-          labels { nodes { name } }
-          comments(first: 50) { nodes { body createdAt user { name } } }
-          attachments(first: 20) { nodes { title url } }
-        }
+        nodes { ${ISSUE_FIELDS} }
       }
     }`,
     { teams: teamIds },
   );
-  return data.issues.nodes.map((issue) => ({
-    id: issue.id,
-    identifier: issue.identifier,
-    title: issue.title,
-    description: issue.description ?? "",
-    url: issue.url,
-    branchName: issue.branchName,
-    updatedAt: issue.updatedAt,
-    priority: issue.priorityLabel,
-    teamId: issue.team.id,
-    labels: issue.labels.nodes.map((l) => l.name),
-    comments: issue.comments.nodes
-      .map((c) => ({
-        author: c.user?.name ?? "Linear",
-        body: c.body,
-        createdAt: c.createdAt,
-      }))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-    attachments: issue.attachments.nodes,
-  }));
+  return data.issues.nodes.map(toSnapshot);
+};
+
+/** One issue by id or identifier (ENG-123), in any state: for items added by hand */
+export const fetchIssue = async (apiKey: string, id: string) => {
+  const data = await linear<{ issue: RawIssue | null }>(
+    apiKey,
+    `query($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`,
+    { id },
+  );
+  if (!data.issue) throw new Error(`Linear issue ${id} not found`);
+  return toSnapshot(data.issue);
 };
 
 export const commentOnIssue = (apiKey: string, issueId: string, body: string) =>

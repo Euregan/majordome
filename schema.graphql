@@ -152,6 +152,8 @@ type WorkItem {
   reasons: [String!]!
   "There was new activity on GitHub or Linear after you started on the proposal, so Claude did not re-run"
   outdated: Boolean!
+  "Added by hand rather than found by the watcher"
+  manual: Boolean!
   proposal: Proposal
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!
@@ -222,6 +224,10 @@ type Mutation {
 
   "Polls GitHub and Linear now"
   refresh: Boolean!
+  "Tracks any PR (yours to fix, anyone's to review) or Linear issue (to work on): a PR URL or owner/name#123, a Linear issue URL or ENG-123. `repository` (owner/name) is where an issue's fix goes when its Linear team has none."
+  addItem(input: String!, repository: String): WorkItem!
+  "Stops tracking an item added by hand"
+  removeItem(id: ID!): WorkItem!
   "Queues a new Claude run, optionally with feedback on the current proposal"
   runItem(id: ID!, feedback: String): WorkItem!
   cancelRun(id: ID!): WorkItem!

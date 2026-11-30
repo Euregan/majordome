@@ -10,6 +10,7 @@ const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
   body: "",
   author: "me",
   isDraft: false,
+  state: "OPEN",
   owner: "o",
   repo: "r",
   headRefName: "feature",

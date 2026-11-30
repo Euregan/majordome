@@ -97,6 +97,9 @@ model WorkItem {
   // Instructions for the next run, from the user ("Ask Claude to revise")
   feedback     String?
   error        String?
+  // Added by hand (web app or MCP) rather than found by the watcher: fetched on its own
+  // every poll, and only closed when the PR or issue itself is
+  manual       Boolean        @default(false)
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   runs         Run[]

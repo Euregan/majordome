@@ -34,6 +34,8 @@ export type PullSnapshot = {
   body: string;
   author: string;
   isDraft: boolean;
+  // OPEN, CLOSED or MERGED
+  state: string;
   owner: string;
   repo: string;
   headRefName: string;
@@ -54,7 +56,7 @@ export type PullSnapshot = {
 };
 
 const PULL_FIELDS = `
-  number title url body isDraft headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt
+  number title url body isDraft state headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt
   author { login __typename }
   repository { owner { login } name }
   reviewThreads(first: 100) {
@@ -96,6 +98,7 @@ type RawPull = {
   url: string;
   body: string;
   isDraft: boolean;
+  state: string;
   headRefName: string;
   baseRefName: string;
   headRefOid: string;
@@ -170,6 +173,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
   body: pull.body,
   author: authorLogin(pull.author),
   isDraft: pull.isDraft,
+  state: pull.state,
   owner: pull.repository.owner.login,
   repo: pull.repository.name,
   headRefName: pull.headRefName,
@@ -229,6 +233,27 @@ const search = async (token: string, query: string) => {
   return data.search.nodes
     .filter((n): n is RawPull => "number" in n)
     .map(toSnapshot);
+};
+
+/** One PR, wherever it is: for items added by hand */
+export const fetchPull = async (
+  token: string,
+  owner: string,
+  name: string,
+  number: number,
+) => {
+  const data = await graphql<{
+    repository: { pullRequest: RawPull | null } | null;
+  }>(
+    token,
+    `query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${PULL_FIELDS} } }
+    }`,
+    { owner, name, number },
+  );
+  const pull = data.repository?.pullRequest;
+  if (!pull) throw new Error(`${owner}/${name}#${number} not found`);
+  return toSnapshot(pull);
 };
 
 const repoQualifiers = (repos: Array<{ owner: string; name: string }>) =>

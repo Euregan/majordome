@@ -2,14 +2,20 @@ import { isDeepStrictEqual } from "node:util";
 import { db } from "./database";
 import { Prisma, type Repository, type WorkItemKind } from "./generated/prisma";
 import { removeWorktree, worktreeHash } from "./git";
+import { getRepository } from "./github/client";
 import {
   analyzeAuthored,
   fetchAuthoredPulls,
+  fetchPull,
   fetchReviewRequests,
   hash,
   type PullSnapshot,
 } from "./github/pulls";
-import { listTriageIssues, type IssueSnapshot } from "./linear/client";
+import {
+  fetchIssue,
+  listTriageIssues,
+  type IssueSnapshot,
+} from "./linear/client";
 import { reviewMarks } from "./proposal";
 import { getNumberSetting, getSetting, SETTINGS } from "./settings";
 import { wakeScheduler } from "./scheduler";
@@ -27,7 +33,42 @@ type Observation = Seen & {
   actionable: boolean;
   fingerprint: string;
   reasons: Array<string>;
+  // Only set when the user adds the item: the watcher never clears it
+  manual?: boolean;
 };
+
+const pullObservation = (
+  kind: "AUTHORED_PR" | "REVIEW_REQUEST",
+  repositoryId: string,
+  pull: PullSnapshot,
+  login: string,
+): Observation => ({
+  kind,
+  repositoryId,
+  externalId: String(pull.number),
+  title: pull.title,
+  url: pull.url,
+  branch: pull.headRefName,
+  baseBranch: pull.baseRefName,
+  headSha: pull.headSha,
+  snapshot: pull,
+  ...analyze(kind, pull, login),
+});
+
+const issueObservation = (
+  repositoryId: string,
+  issue: IssueSnapshot,
+): Observation => ({
+  kind: "TRIAGE_ISSUE",
+  repositoryId,
+  externalId: issue.id,
+  identifier: issue.identifier,
+  title: issue.title,
+  url: issue.url,
+  branch: issue.branchName,
+  snapshot: issue,
+  ...analyze("TRIAGE_ISSUE", issue, ""),
+});
 
 export const OUTDATED =
   "New activity since this proposal: run again to include it";
@@ -103,9 +144,16 @@ const observe = async (o: Observation) => {
         status: o.actionable ? "QUEUED" : "WATCHING",
         fingerprint: o.fingerprint,
         reasons: o.reasons,
+        manual: o.manual,
       },
     });
     return o.actionable;
+  }
+  if (o.manual && !existing.manual) {
+    await db.workItem.update({
+      where: { id: existing.id },
+      data: { manual: true },
+    });
   }
 
   const changed = existing.fingerprint !== o.fingerprint;
@@ -199,6 +247,7 @@ const closeMissing = async (
       kind,
       repositoryId: { in: repositoryIds },
       status: { notIn: ["CLOSED", "RUNNING", "APPLYING"] },
+      manual: false,
     },
     include: { repository: true },
   });
@@ -236,18 +285,7 @@ const pollGithub = async (repos: Array<Repository>) => {
   for (const pull of authored) {
     const repo = repoFor(repos, pull.owner, pull.repo);
     if (!repo) continue;
-    const observation: Observation = {
-      kind: "AUTHORED_PR",
-      repositoryId: repo.id,
-      externalId: String(pull.number),
-      title: pull.title,
-      url: pull.url,
-      branch: pull.headRefName,
-      baseBranch: pull.baseRefName,
-      headSha: pull.headSha,
-      snapshot: pull,
-      ...analyze("AUTHORED_PR", pull, login),
-    };
+    const observation = pullObservation("AUTHORED_PR", repo.id, pull, login);
     seen.push(observation);
     queued = (await observe(observation)) || queued;
   }
@@ -255,18 +293,7 @@ const pollGithub = async (repos: Array<Repository>) => {
   for (const pull of reviews) {
     const repo = repoFor(repos, pull.owner, pull.repo);
     if (!repo) continue;
-    const observation: Observation = {
-      kind: "REVIEW_REQUEST",
-      repositoryId: repo.id,
-      externalId: String(pull.number),
-      title: pull.title,
-      url: pull.url,
-      branch: pull.headRefName,
-      baseBranch: pull.baseRefName,
-      headSha: pull.headSha,
-      snapshot: pull,
-      ...analyze("REVIEW_REQUEST", pull, login),
-    };
+    const observation = pullObservation("REVIEW_REQUEST", repo.id, pull, login);
     seen.push(observation);
     queued = (await observe(observation)) || queued;
   }
@@ -294,17 +321,7 @@ const pollLinear = async () => {
   for (const issue of issues) {
     const team = teams.find((t) => t.id === issue.teamId);
     if (!team?.repositoryId) continue;
-    const observation: Observation = {
-      kind: "TRIAGE_ISSUE",
-      repositoryId: team.repositoryId,
-      externalId: issue.id,
-      identifier: issue.identifier,
-      title: issue.title,
-      url: issue.url,
-      branch: issue.branchName,
-      snapshot: issue,
-      ...analyze("TRIAGE_ISSUE", issue, ""),
-    };
+    const observation = issueObservation(team.repositoryId, issue);
     seen.push(observation);
     queued = (await observe(observation)) || queued;
   }
@@ -315,6 +332,206 @@ const pollLinear = async () => {
     seen,
   );
   return queued;
+};
+
+const closeItem = async (item: {
+  id: string;
+  repository: { owner: string; name: string };
+}) => {
+  await db.workItem.update({
+    where: { id: item.id },
+    data: { status: "CLOSED" },
+  });
+  await removeWorktree(item.id, item.repository).catch(console.error);
+};
+
+/** Items added by hand: fetched one by one, closed only once merged, closed or done */
+const pollManual = async () => {
+  const items = await db.workItem.findMany({
+    where: { manual: true, status: { not: "CLOSED" } },
+    include: { repository: true },
+  });
+  if (items.length === 0) return false;
+  const token = await getSetting(SETTINGS.githubToken);
+  const login = await getSetting(SETTINGS.githubLogin);
+  const apiKey = await getSetting(SETTINGS.linearApiKey);
+  let queued = false;
+
+  for (const item of items) {
+    if (item.kind === "TRIAGE_ISSUE") {
+      if (!apiKey) continue;
+      const issue = await fetchIssue(apiKey, item.externalId);
+      const over = issue.state === "completed" || issue.state === "canceled";
+      if (over && !["READY", "RUNNING", "APPLYING"].includes(item.status)) {
+        await closeItem(item);
+        continue;
+      }
+      queued =
+        (await observe(issueObservation(item.repositoryId, issue))) || queued;
+    } else {
+      if (!token || !login) continue;
+      const pull = await fetchPull(
+        token,
+        item.repository.owner,
+        item.repository.name,
+        Number(item.externalId),
+      );
+      if (
+        pull.state !== "OPEN" &&
+        !["RUNNING", "APPLYING"].includes(item.status)
+      ) {
+        await closeItem(item);
+        continue;
+      }
+      queued =
+        (await observe(
+          pullObservation(item.kind, item.repositoryId, pull, login),
+        )) || queued;
+    }
+  }
+  return queued;
+};
+
+const findObserved = (o: Observation) =>
+  db.workItem.findUniqueOrThrow({
+    where: {
+      kind_repositoryId_externalId: {
+        kind: o.kind,
+        repositoryId: o.repositoryId,
+        externalId: o.externalId,
+      },
+    },
+    include: { repository: true },
+  });
+
+/**
+ * Starts tracking any PR (yours to fix, or anyone's to review) or Linear issue (to work on).
+ * `input` is a PR URL or owner/name#123, a Linear issue URL or identifier (ENG-123).
+ * `repositoryName` (owner/name) picks where an issue's fix goes when its team has no repository.
+ */
+export const addItem = async (
+  input: string,
+  repositoryName?: string | null,
+) => {
+  const pullMatch = input
+    .trim()
+    .match(
+      /^(?:https?:\/\/)?(?:github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\/pull\/|#)(\d+)/,
+    );
+  const issueMatch = input
+    .trim()
+    .match(/(?:linear\.app\/[\w-]+\/issue\/)?\b([A-Za-z][A-Za-z0-9]*-\d+)\b/);
+
+  if (pullMatch) {
+    const token = await getSetting(SETTINGS.githubToken);
+    const login = await getSetting(SETTINGS.githubLogin);
+    if (!token || !login) throw new Error("Connect GitHub first (Settings)");
+    const pull = await fetchPull(
+      token,
+      pullMatch[1],
+      pullMatch[2],
+      Number(pullMatch[3]),
+    );
+    if (pull.state !== "OPEN")
+      throw new Error(`${pull.url} is ${pull.state.toLowerCase()}`);
+    const repository = await ensureRepository(token, pull.owner, pull.repo);
+    const observation = pullObservation(
+      pull.author === login ? "AUTHORED_PR" : "REVIEW_REQUEST",
+      repository.id,
+      pull,
+      login,
+    );
+    if (await observe({ ...observation, manual: true })) wakeScheduler();
+    return findObserved(observation);
+  }
+
+  if (issueMatch) {
+    const apiKey = await getSetting(SETTINGS.linearApiKey);
+    if (!apiKey) throw new Error("Connect Linear first (Settings)");
+    const issue = await fetchIssue(apiKey, issueMatch[1].toUpperCase());
+    const repositoryId = repositoryName
+      ? (await repositoryByName(repositoryName)).id
+      : (await db.linearTeam.findUnique({ where: { id: issue.teamId } }))
+          ?.repositoryId;
+    if (!repositoryId) {
+      throw new Error(
+        `${issue.identifier}'s team has no repository: say which repository the fix goes to`,
+      );
+    }
+    const observation = issueObservation(repositoryId, issue);
+    if (await observe({ ...observation, manual: true })) wakeScheduler();
+    return findObserved(observation);
+  }
+
+  throw new Error(
+    "Expected a GitHub PR (URL or owner/name#123) or a Linear issue (URL or ENG-123)",
+  );
+};
+
+// A repository added just for one item isn't watched as a whole
+const ensureRepository = async (token: string, owner: string, name: string) => {
+  const existing = await db.repository.findFirst({
+    where: {
+      owner: { equals: owner, mode: "insensitive" },
+      name: { equals: name, mode: "insensitive" },
+    },
+  });
+  if (existing) return existing;
+  const repo = await getRepository(token, owner, name);
+  const [fullOwner, fullName] = repo.full_name.split("/");
+  return db.repository.create({
+    data: {
+      owner: fullOwner,
+      name: fullName,
+      defaultBranch: repo.default_branch,
+      enabled: false,
+    },
+  });
+};
+
+const repositoryByName = async (fullName: string) => {
+  const [owner, name] = fullName.trim().split("/");
+  const token = await getSetting(SETTINGS.githubToken);
+  if (!owner || !name) throw new Error("Expected the repository as owner/name");
+  if (!token) throw new Error("Connect GitHub first (Settings)");
+  return ensureRepository(token, owner, name);
+};
+
+/** Queues a Claude run, with the user's feedback on the current proposal if any */
+export const queueRun = async (id: string, feedback?: string | null) => {
+  const item = await db.workItem.findUniqueOrThrow({ where: { id } });
+  if (["QUEUED", "RUNNING", "APPLYING"].includes(item.status))
+    throw new Error("Claude is already on it");
+  // The run covers everything up to the latest poll, so the watcher mustn't queue it again
+  const { fingerprint, reasons } = analyze(
+    item.kind,
+    item.snapshot as unknown as PullSnapshot | IssueSnapshot,
+    (await getSetting(SETTINGS.githubLogin)) ?? "",
+  );
+  await db.workItem.update({
+    where: { id },
+    data: {
+      status: "QUEUED",
+      fingerprint,
+      reasons,
+      feedback: feedback?.trim() || null,
+      error: null,
+    },
+  });
+  wakeScheduler();
+};
+
+/** Stops tracking an item added by hand */
+export const removeItem = async (id: string) => {
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  if (["RUNNING", "APPLYING"].includes(item.status)) {
+    throw new Error("Claude is working on it: stop the run first");
+  }
+  await db.workItem.update({ where: { id }, data: { manual: false } });
+  await closeItem(item);
 };
 
 let polling: Promise<void> | null = null;
@@ -334,6 +551,13 @@ export const pollNow = () => {
         return false;
       }),
     ]);
+    // After the searches, so an item both found and added by hand isn't observed concurrently
+    results.push(
+      await pollManual().catch((error) => {
+        errors.push(String(error));
+        return false;
+      }),
+    );
     if (errors.length) console.error("Poll failed:", ...errors);
     lastPoll = { at: new Date(), error: errors.join("\n") || null };
     if (results.some(Boolean)) wakeScheduler();

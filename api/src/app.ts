@@ -1,5 +1,6 @@
 import express from "express";
 import graphqlRouter from "./http/graphql";
+import mcpRouter from "./http/mcp";
 import { startWatching } from "./watcher";
 import { startScheduler } from "./scheduler";
 
@@ -11,6 +12,7 @@ app.get("/health", (request, response) => {
 
 // Local app: the API only listens on localhost (see docker-compose.yml), so there is no auth
 app.use("/graphql", graphqlRouter);
+app.use("/mcp", mcpRouter);
 
 export const api = (): Promise<void> =>
   new Promise((resolve) => {

@@ -18,11 +18,7 @@ import {
   searchRepositories,
 } from "../github/client";
 import { canMerge, type PullSnapshot } from "../github/pulls";
-import {
-  getLinearViewer,
-  listTeams,
-  type IssueSnapshot,
-} from "../linear/client";
+import { getLinearViewer, listTeams } from "../linear/client";
 import { repoDir, worktreeDir } from "../paths";
 import { reviewMarks, toProposal } from "../proposal";
 import {
@@ -32,8 +28,7 @@ import {
   setSetting,
   SETTINGS,
 } from "../settings";
-import { wakeScheduler } from "../scheduler";
-import { analyze, OUTDATED, pollNow } from "../watcher";
+import { addItem, OUTDATED, pollNow, queueRun, removeItem } from "../watcher";
 
 const connections = async () => {
   const login = await getSetting(SETTINGS.githubLogin);
@@ -345,28 +340,13 @@ const handler = server()({
       return true;
     },
     runItem: async ({ id, feedback }) => {
-      const item = await workItem(id);
-      if (["QUEUED", "RUNNING", "APPLYING"].includes(item.status))
-        throw new Error("Claude is already on it");
-      // The run covers everything up to the latest poll, so the watcher mustn't queue it again
-      const { fingerprint, reasons } = analyze(
-        item.kind,
-        item.snapshot as unknown as PullSnapshot | IssueSnapshot,
-        (await getSetting(SETTINGS.githubLogin)) ?? "",
-      );
-      const updated = await db.workItem.update({
-        where: { id },
-        data: {
-          status: "QUEUED",
-          fingerprint,
-          reasons,
-          feedback: feedback?.trim() || null,
-          error: null,
-        },
-        include: { repository: true },
-      });
-      wakeScheduler();
-      return updated;
+      await queueRun(id, feedback);
+      return workItem(id);
+    },
+    addItem: ({ input, repository }) => addItem(input, repository),
+    removeItem: async ({ id }) => {
+      await removeItem(id);
+      return workItem(id);
     },
     cancelRun: async ({ id }) => {
       const item = await workItem(id);

@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { Link } from "wouter";
-import { BellDot, GitMerge, RefreshCw } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Link, useLocation } from "wouter";
+import { BellDot, GitMerge, Plus, RefreshCw } from "lucide-react";
 import {
+  useAddItemMutation,
   useConnectionsQuery,
   useRefreshMutation,
   useWorkItemsQuery,
@@ -23,6 +24,46 @@ type Section = {
   statuses: ReadonlyArray<DisplayStatus>;
   mergeable?: boolean;
   filterable?: boolean;
+};
+
+const AddItem = () => {
+  const [, navigate] = useLocation();
+  const [add, adding, addError] = useAddItemMutation(["id"], []);
+  const [input, setInput] = useState("");
+  const [repository, setRepository] = useState("");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const item = await add({
+      input,
+      repository: repository.trim() || undefined,
+    }).catch(() => null);
+    if (item) navigate(`/items/${item.id}`);
+  };
+
+  return (
+    <form className={ui.stack} onSubmit={submit}>
+      <div className={ui.row}>
+        <input
+          className={ui.grow}
+          placeholder="Any PR to fix or review, or a Linear issue to work on (URL, owner/name#123, ENG-123)"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+        />
+        <input
+          placeholder="Repository for an issue (owner/name)"
+          value={repository}
+          onChange={(e) => setRepository(e.target.value)}
+        />
+        <button type="submit" disabled={adding || !input.trim()}>
+          <span className={ui.row}>
+            <Plus size={14} /> {adding ? "Adding…" : "Add"}
+          </span>
+        </button>
+      </div>
+      {addError && <p className={ui.error}>{addError.message}</p>}
+    </form>
+  );
 };
 
 // A mergeable PR shows under "Ready to merge" unless Claude has something for you on it
@@ -230,6 +271,7 @@ export const Inbox = () => {
         </div>
       </div>
 
+      <AddItem />
       <Setup />
       {error && <p className={ui.error}>{error.message}</p>}
       {items?.length === 0 && (
