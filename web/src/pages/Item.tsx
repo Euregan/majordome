@@ -88,6 +88,23 @@ const Runs = ({
   );
 };
 
+/** The PR's own changes. Fetched once (big PRs are heavy), not on every refresh. */
+const PullRequestDiff = ({ id, comments }: { id: string; comments: Array<{ path: string; line: number; body: string }> }) => {
+  const [loading, error, item] = useWorkItemQuery([{ pullDiff: ["path", "status", "patch"] }], { id });
+  return (
+    <section className={ui.card}>
+      <h2>Changes in this PR</h2>
+      {error && <p className={ui.error}>{error.message}</p>}
+      {loading && !item && <p className={ui.subtle}>Loading diff…</p>}
+      {item && (
+        <Suspense fallback={<p className={ui.subtle}>Loading diff…</p>}>
+          <Diff files={item.pullDiff} comments={comments} />
+        </Suspense>
+      )}
+    </section>
+  );
+};
+
 export const Item = ({ id }: { id: string }) => {
   const [, error, item, refetch] = useWorkItemQuery(
     [
@@ -454,6 +471,11 @@ export const Item = ({ id }: { id: string }) => {
             <Diff files={item.diff} />
           </Suspense>
         </section>
+      )}
+
+      {item.kind === "REVIEW_REQUEST" && (
+        // Remounted after each run, which may have reviewed a newer head
+        <PullRequestDiff key={runs[0]?.id ?? "none"} id={id} comments={draft?.reviewComments ?? []} />
       )}
 
       <Runs runs={runs} />

@@ -118,3 +118,12 @@ export const createPullRequest = (
   name: string,
   pr: { title: string; body: string; head: string; base: string; draft: boolean }
 ) => rest<{ number: number; html_url: string }>(token, "POST", `/repos/${owner}/${name}/pulls`, pr);
+
+/** The PR's diff as GitHub renders it, for when there's no local worktree */
+export const getPullDiff = async (token: string, owner: string, name: string, number: number) => {
+  const response = await fetch(`${API}/repos/${owner}/${name}/pulls/${number}`, {
+    headers: { ...headers(token), Accept: "application/vnd.github.diff" },
+  });
+  if (!response.ok) throw new GithubError(`GitHub answered ${response.status} for the diff of #${number}`, response.status);
+  return response.text();
+};

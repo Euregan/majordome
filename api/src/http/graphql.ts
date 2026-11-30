@@ -5,8 +5,8 @@ import { db } from "../database";
 import { Prisma } from "../generated/prisma";
 import { approve, dismiss } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
-import { removeWorktree, worktreeDiff } from "../git";
-import { getRepository, getViewer, searchRepositories } from "../github/client";
+import { pullRequestDiff, removeWorktree, splitPatch, worktreeDiff } from "../git";
+import { getPullDiff, getRepository, getViewer, searchRepositories } from "../github/client";
 import { canMerge, type PullSnapshot } from "../github/pulls";
 import { getLinearViewer, listTeams } from "../linear/client";
 import { repoDir, worktreeDir } from "../paths";
@@ -73,6 +73,14 @@ const handler = server()({
       return item.kind === "TRIAGE_ISSUE" ? undefined : (snapshot.reviewDecision ?? undefined);
     },
     diff: (item) => worktreeDiff(item.id),
+    pullDiff: async (item) => {
+      if (item.kind === "TRIAGE_ISSUE") return [];
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      const local = await pullRequestDiff(item.id, snapshot.baseRefName);
+      if (local) return local;
+      const token = await requireSetting(SETTINGS.githubToken, "GitHub");
+      return splitPatch(await getPullDiff(token, snapshot.owner, snapshot.repo, snapshot.number));
+    },
     worktreePath: (item) => worktreeDir(item.id),
     runs: (item) => db.run.findMany({ where: { workItemId: item.id }, orderBy: { startedAt: "desc" }, take: 20 }),
   },

@@ -191,3 +191,32 @@ export const removeWorktree = async (itemId: string, repo: Repo) => {
   await rm(contextDir(itemId), { recursive: true, force: true });
   if (existsSync(clone)) await git(clone, ["worktree", "prune"], { allowFailure: true });
 };
+
+/** Splits a multi-file `git diff` into one patch per file */
+export const splitPatch = (diff: string): Array<FileDiff> =>
+  diff
+    .split(/^(?=diff --git )/m)
+    .filter((chunk) => chunk.startsWith("diff --git "))
+    .map((patch) => {
+      const header = patch.slice(0, patch.indexOf("\n@@") === -1 ? undefined : patch.indexOf("\n@@"));
+      const renamed = header.match(/^rename to (.+)$/m)?.[1];
+      const added = header.match(/^\+\+\+ b\/(.+)$/m)?.[1];
+      const removed = header.match(/^--- a\/(.+)$/m)?.[1];
+      const fromHeader = header.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1];
+      const status = /^new file mode/m.test(header)
+        ? "added"
+        : /^deleted file mode/m.test(header)
+          ? "deleted"
+          : renamed
+            ? "renamed"
+            : "modified";
+      return { path: renamed ?? added ?? removed ?? fromHeader ?? "unknown", status, patch };
+    });
+
+/** What a PR changes: its head against the merge base with its base branch */
+export const pullRequestDiff = async (itemId: string, baseBranch: string) => {
+  const worktree = worktreeDir(itemId);
+  if (!existsSync(path.join(worktree, ".git"))) return null;
+  const diff = await git(worktree, ["diff", "--no-color", `origin/${baseBranch}...HEAD`], { allowFailure: true });
+  return diff === null ? null : splitPatch(diff);
+};

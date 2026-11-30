@@ -63,3 +63,36 @@ describe("worktreeDiff", () => {
     expect(diff[0].patch).toContain("+mine and base");
   });
 });
+
+describe("splitPatch", () => {
+  it("splits a multi-file diff and reads each file's status", async () => {
+    const { splitPatch } = await import("../git");
+    const diff = [
+      "diff --git a/a.ts b/a.ts",
+      "index 1..2 100644",
+      "--- a/a.ts",
+      "+++ b/a.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "diff --git a/new.ts b/new.ts",
+      "new file mode 100644",
+      "--- /dev/null",
+      "+++ b/new.ts",
+      "@@ -0,0 +1 @@",
+      "+hello",
+      "diff --git a/gone.ts b/gone.ts",
+      "deleted file mode 100644",
+      "--- a/gone.ts",
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-bye",
+      "",
+    ].join("\n");
+    expect(splitPatch(diff).map((f) => [f.path, f.status])).toEqual([
+      ["a.ts", "modified"],
+      ["new.ts", "added"],
+      ["gone.ts", "deleted"],
+    ]);
+  });
+});

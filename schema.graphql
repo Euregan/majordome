@@ -153,6 +153,8 @@ type WorkItem {
   proposal: Proposal
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!
+  "What the pull request itself changes, against its base branch (empty for triage issues)"
+  pullDiff: [FileDiff!]!
   worktreePath: String
   runs: [Run!]!
   error: String
