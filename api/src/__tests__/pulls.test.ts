@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeAuthored, type PullSnapshot } from "../github/pulls";
+import { analyzeAuthored, analyzeReview, type PullSnapshot } from "../github/pulls";
 
 const comment = (id: string, author: string, createdAt = "2026-11-30T10:00:00Z") => ({ id, author, body: "…", createdAt, url: "" });
 
@@ -21,6 +21,7 @@ const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
   version: "v1",
   threads: [],
   comments: [],
+  reviews: [],
   checks: [],
   ...overrides,
 });
@@ -54,5 +55,28 @@ describe("analyzeAuthored", () => {
 
   it("ignores pending checks", () => {
     expect(analyzeAuthored(pull({ checks: [{ name: "test", state: "PENDING", url: null, jobId: null }] }), "me").actionable).toBe(false);
+  });
+});
+
+describe("analyzeReview", () => {
+  it("asks for a review of a head the user hasn't reviewed", () => {
+    expect(analyzeReview(pull({ author: "alice" }), "me")).toMatchObject({ actionable: true, reasons: ["Review requested by alice"] });
+  });
+
+  it("has nothing to do once the user reviewed the head outside Majordome, and wakes up on the next push", () => {
+    const reviewed = pull({ author: "alice", reviews: [{ author: "me", state: "APPROVED", commitId: "abc" }] });
+    const pending = analyzeReview(pull({ author: "alice" }), "me");
+    const done = analyzeReview(reviewed, "me");
+    expect(done.actionable).toBe(false);
+    expect(done.fingerprint).not.toBe(pending.fingerprint);
+    expect(analyzeReview({ ...reviewed, headSha: "def" }, "me").actionable).toBe(true);
+  });
+
+  it("ignores other people's reviews and the user's pending one", () => {
+    const reviews = [
+      { author: "bob", state: "APPROVED", commitId: "abc" },
+      { author: "me", state: "PENDING", commitId: "abc" },
+    ];
+    expect(analyzeReview(pull({ reviews }), "me").actionable).toBe(true);
   });
 });

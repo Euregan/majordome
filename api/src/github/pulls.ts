@@ -27,6 +27,8 @@ export type Check = {
   jobId: number | null;
 };
 
+export type Review = { author: string; state: string; commitId: string | null };
+
 export type PullSnapshot = {
   number: number;
   title: string;
@@ -54,6 +56,8 @@ export type PullSnapshot = {
   threads: Array<Thread>;
   // Conversation comments and review summaries
   comments: Array<Comment>;
+  // Who reviewed which commit, to tell when the user reviewed the head outside Majordome
+  reviews: Array<Review>;
   checks: Array<Check>;
 };
 
@@ -68,7 +72,7 @@ const PULL_FIELDS = `
     }
   }
   comments(last: 50) { nodes { id author { login __typename } body createdAt url } }
-  reviews(last: 30) { nodes { id author { login __typename } body submittedAt url state } }
+  reviews(last: 30) { nodes { id author { login __typename } body submittedAt url state commit { oid } } }
   commits(last: 1) {
     nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
       __typename
@@ -129,6 +133,7 @@ type RawPull = {
       submittedAt: string;
       url: string;
       state: string;
+      commit: { oid: string } | null;
     }>;
   };
   commits: {
@@ -194,6 +199,11 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
     path: t.path,
     line: t.line,
     comments: t.comments.nodes.map(comment),
+  })),
+  reviews: pull.reviews.nodes.map((r) => ({
+    author: authorLogin(r.author),
+    state: r.state,
+    commitId: r.commit?.oid ?? null,
   })),
   comments: [
     ...pull.comments.nodes.map(comment),
@@ -263,6 +273,9 @@ export type PullSummary = {
   version: string;
 };
 
+// Bumped when PullSnapshot gains fields, so stored snapshots are fetched again
+const SNAPSHOT_SHAPE = 2;
+
 // updatedAt covers pushes, comments and reviews, but not CI finishing
 const versionOf = (
   pull: Omit<
@@ -271,6 +284,7 @@ const versionOf = (
   >,
 ) =>
   hash({
+    shape: SNAPSHOT_SHAPE,
     updatedAt: pull.updatedAt,
     head: pull.headRefOid,
     reviewDecision: pull.reviewDecision,
@@ -455,6 +469,22 @@ export const analyzeAuthored = (pull: PullSnapshot, login: string) => {
   });
 
   return { reasons, fingerprint, conflicting, actionable: reasons.length > 0 };
+};
+
+/** Someone else's PR: reviewed again on every push the user hasn't reviewed yet */
+export const analyzeReview = (pull: PullSnapshot, login: string) => {
+  // Snapshots stored before reviews were recorded have none until they're fetched again
+  const reviewedHead = (pull.reviews ?? []).some(
+    (r) =>
+      r.author === login &&
+      r.commitId === pull.headSha &&
+      r.state !== "PENDING",
+  );
+  return {
+    actionable: !reviewedHead,
+    fingerprint: hash({ head: pull.headSha, reviewedHead }),
+    reasons: reviewedHead ? [] : [`Review requested by ${pull.author}`],
+  };
 };
 
 /** The user's PR can be merged right now, as far as GitHub is concerned */

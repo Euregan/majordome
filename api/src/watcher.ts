@@ -5,6 +5,7 @@ import { removeWorktree, worktreeHash } from "./git";
 import { getRepository } from "./github/client";
 import {
   analyzeAuthored,
+  analyzeReview,
   fetchAuthoredPulls,
   fetchPull,
   fetchPullSummary,
@@ -111,12 +112,7 @@ export const analyze = (
       }
     : kind === "AUTHORED_PR"
       ? analyzeAuthored(snapshot, login)
-      : {
-          // Reviewed again on every new push
-          actionable: true,
-          fingerprint: hash({ head: snapshot.headSha }),
-          reasons: [`Review requested by ${snapshot.author}`],
-        };
+      : analyzeReview(snapshot, login);
 
 /** Records what GitHub/Linear show for an item and queues a Claude run when something new needs doing */
 const observe = async (o: Observation) => {
@@ -192,7 +188,9 @@ const observe = async (o: Observation) => {
         !marks.edited &&
         marks.worktreeHash === (await worktreeHash(existing.id));
       if (untouched && o.actionable) return queue();
-      if (untouched) {
+      // The user reviewed this head themselves, on GitHub: Claude's review is moot even if they'd started on it
+      const reviewedByUser = o.kind === "REVIEW_REQUEST" && !o.actionable;
+      if (untouched || reviewedByUser) {
         // What Claude answered is gone (threads resolved, CI fixed...): the proposal is moot
         await removeWorktree(
           existing.id,
