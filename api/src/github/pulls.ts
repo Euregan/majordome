@@ -279,13 +279,33 @@ export const fetchAuthoredPulls = (
     search(token, `is:pr is:open archived:false author:@me ${q}`),
   );
 
-export const fetchReviewRequests = (
+/**
+ * PRs waiting on the user's review, and PRs they already reviewed: GitHub drops the
+ * request once they review, but the author may push again without asking anew
+ */
+export const fetchReviewPulls = async (
   token: string,
   repos: Array<{ owner: string; name: string }>,
-) =>
-  inBatches(repos, (q) =>
+) => {
+  const requested = await inBatches(repos, (q) =>
     search(token, `is:pr is:open archived:false review-requested:@me ${q}`),
   );
+  const reviewed = await inBatches(repos, (q) =>
+    search(
+      token,
+      `is:pr is:open archived:false reviewed-by:@me -author:@me ${q}`,
+    ),
+  );
+  const key = (pull: PullSnapshot) =>
+    `${pull.owner}/${pull.repo}#${pull.number}`;
+  const requestedKeys = new Set(requested.map(key));
+  return [
+    ...requested.map((pull) => ({ pull, requested: true })),
+    ...reviewed
+      .filter((pull) => !requestedKeys.has(key(pull)))
+      .map((pull) => ({ pull, requested: false })),
+  ];
+};
 
 const FAILED = new Set([
   "FAILURE",

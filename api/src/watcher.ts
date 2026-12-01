@@ -7,7 +7,7 @@ import {
   analyzeAuthored,
   fetchAuthoredPulls,
   fetchPull,
-  fetchReviewRequests,
+  fetchReviewPulls,
   hash,
   type PullSnapshot,
 } from "./github/pulls";
@@ -35,6 +35,8 @@ type Observation = Seen & {
   reasons: Array<string>;
   // Only set when the user adds the item: the watcher never clears it
   manual?: boolean;
+  // Listed without a run when first seen; only a later change queues one
+  quiet?: boolean;
 };
 
 const pullObservation = (
@@ -141,13 +143,13 @@ const observe = async (o: Observation) => {
         kind: o.kind,
         repositoryId: o.repositoryId,
         externalId: o.externalId,
-        status: o.actionable ? "QUEUED" : "WATCHING",
+        status: o.actionable && !o.quiet ? "QUEUED" : "WATCHING",
         fingerprint: o.fingerprint,
         reasons: o.reasons,
         manual: o.manual,
       },
     });
-    return o.actionable;
+    return o.actionable && !o.quiet;
   }
   if (o.manual && !existing.manual) {
     await db.workItem.update({
@@ -277,7 +279,7 @@ const pollGithub = async (repos: Array<Repository>) => {
 
   const [authored, reviews] = await Promise.all([
     fetchAuthoredPulls(token, repos),
-    fetchReviewRequests(token, repos),
+    fetchReviewPulls(token, repos),
   ]);
   const seen: Array<Seen> = [];
   let queued = false;
@@ -290,12 +292,22 @@ const pollGithub = async (repos: Array<Repository>) => {
     queued = (await observe(observation)) || queued;
   }
 
-  for (const pull of reviews) {
+  for (const { pull, requested } of reviews) {
     const repo = repoFor(repos, pull.owner, pull.repo);
     if (!repo) continue;
     const observation = pullObservation("REVIEW_REQUEST", repo.id, pull, login);
     seen.push(observation);
-    queued = (await observe(observation)) || queued;
+    queued =
+      (await observe(
+        requested
+          ? observation
+          : {
+              ...observation,
+              // Already reviewed: no new review until the author pushes again
+              quiet: true,
+              reasons: ["You reviewed it: reviewed again on a new push"],
+            },
+      )) || queued;
   }
 
   const repoIds = repos.map((r) => r.id);
