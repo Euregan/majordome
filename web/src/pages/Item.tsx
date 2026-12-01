@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { ArrowLeft, BellDot, BookPlus, Check, EyeOff, ExternalLink, Play, Square, Trash2 } from "lucide-react";
+import { ArrowLeft, BellDot, BookPlus, Check, EyeOff, ThumbsUp, ExternalLink, Play, Square, Trash2 } from "lucide-react";
 import {
   useApproveMutation,
   useCancelRunMutation,
   useDismissMutation,
+  useApprovePullMutation,
   useRemoveItemMutation,
   useRunItemMutation,
   useSaveGuidelineMutation,
@@ -150,6 +151,7 @@ export const Item = ({ id }: { id: string }) => {
   const [runItem, starting, runError] = useRunItemMutation(["id"], after);
   const [cancelRun] = useCancelRunMutation(["id"], after);
   const [dismiss, dismissing] = useDismissMutation(["id"], after);
+  const [approvePull, approvingPull, approvePullError] = useApprovePullMutation(["id"], after);
   const [removeItem, removing] = useRemoveItemMutation(["id"], after);
   const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
   const [approve, approving, approveError] = useApproveMutation(["id"], after);
@@ -274,6 +276,7 @@ export const Item = ({ id }: { id: string }) => {
         {item.error && <p className={ui.error}>{item.error}</p>}
         {runError && <p className={ui.error}>{runError.message}</p>}
         {approveError && <p className={ui.error}>{approveError.message}</p>}
+        {approvePullError && <p className={ui.error}>{approvePullError.message}</p>}
 
         <div className={ui.row}>
           {ready && (
@@ -307,6 +310,13 @@ export const Item = ({ id }: { id: string }) => {
             <button onClick={() => runItem({ id }).catch(() => undefined)} disabled={starting}>
               <span className={ui.row}>
                 <Play size={14} /> {runs.length ? "Run again from scratch" : "Run Claude"}
+              </span>
+            </button>
+          )}
+          {item.kind === "REVIEW_REQUEST" && !busy && item.status !== "DONE" && item.status !== "CLOSED" && (
+            <button onClick={() => approvePull({ id }).catch(() => undefined)} disabled={approvingPull}>
+              <span className={ui.row}>
+                <ThumbsUp size={14} /> Approve on GitHub, no comment
               </span>
             </button>
           )}

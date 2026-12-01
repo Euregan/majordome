@@ -134,6 +134,23 @@ export const approve = async (id: string) => {
   }
 };
 
+/** Approves someone else's PR on GitHub as it is, with no comment, and drops any proposal */
+export const approvePull = async (id: string) => {
+  const item = await db.workItem.findUniqueOrThrow({ where: { id }, include: { repository: true } });
+  if (item.kind !== "REVIEW_REQUEST") throw new Error("Only someone else's PR can be approved");
+  if (item.status === "RUNNING" || item.status === "APPLYING") throw new Error("Wait for the current run to finish");
+  const token = await getSetting(SETTINGS.githubToken);
+  if (!token) throw new Error("GitHub is not connected");
+  await submitReview(token, item.repository.owner, item.repository.name, Number(item.externalId), {
+    event: "APPROVE",
+    body: "",
+    commitId: item.headSha,
+    comments: [],
+  });
+  await removeWorktree(id, item.repository);
+  return db.workItem.update({ where: { id }, data: { status: "DONE", proposal: Prisma.DbNull, error: null } });
+};
+
 export const dismiss = async (id: string) => {
   const item = await db.workItem.findUniqueOrThrow({ where: { id }, include: { repository: true } });
   if (item.status === "RUNNING" || item.status === "APPLYING") throw new Error("Wait for the current run to finish");

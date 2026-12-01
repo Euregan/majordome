@@ -3,7 +3,7 @@ import express from "express";
 import { server } from "../graphql";
 import { db } from "../database";
 import { Prisma } from "../generated/prisma";
-import { approve, dismiss } from "../actions";
+import { approve, approvePull, dismiss } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
 import {
   pullRequestDiff,
@@ -382,6 +382,10 @@ const handler = server()({
     },
     dismiss: async ({ id }) => {
       await dismiss(id);
+      return workItem(id);
+    },
+    approvePull: async ({ id }) => {
+      await approvePull(id);
       return workItem(id);
     },
   },

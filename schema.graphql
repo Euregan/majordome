@@ -237,4 +237,6 @@ type Mutation {
   approve(id: ID!): WorkItem!
   "Drops the proposal and resets the worktree"
   dismiss(id: ID!): WorkItem!
+  "Approves someone else's PR on GitHub as it is, with no comment, and drops any proposal"
+  approvePull(id: ID!): WorkItem!
 }
