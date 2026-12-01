@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ArrowLeft, BellDot, BookPlus, Check, EyeOff, ThumbsUp, ExternalLink, Play, Square, Trash2 } from "lucide-react";
 import {
   useApproveMutation,
@@ -153,6 +153,7 @@ export const Item = ({ id }: { id: string }) => {
   const [cancelRun] = useCancelRunMutation(["id"], after);
   const [dismiss, dismissing] = useDismissMutation(["id"], after);
   const [approvePull, approvingPull, approvePullError] = useApprovePullMutation(["id"], after);
+  const [, navigate] = useLocation();
   const [removeItem, removing] = useRemoveItemMutation(["id"], after);
   const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
   const [approve, approving, approveError] = useApproveMutation(["id"], after);
@@ -315,7 +316,11 @@ export const Item = ({ id }: { id: string }) => {
             </button>
           )}
           {item.kind === "REVIEW_REQUEST" && !busy && item.status !== "DONE" && item.status !== "CLOSED" && (
-            <button onClick={() => approvePull({ id }).catch(() => undefined)} disabled={approvingPull}>
+            <button onClick={() =>
+                approvePull({ id })
+                  .then(() => navigate("/"))
+                  .catch(() => undefined)
+              } disabled={approvingPull}>
               <span className={ui.row}>
                 <ThumbsUp size={14} /> Approve on GitHub, no comment
               </span>
