@@ -49,6 +49,8 @@ export type PullSnapshot = {
   reviewDecision?: string | null;
   // ISO date of the last change GitHub records on the PR (push, comment, review, label...)
   updatedAt: string;
+  // The PullSummary version this snapshot was fetched at: a different one means refetch
+  version: string;
   threads: Array<Thread>;
   // Conversation comments and review summaries
   comments: Array<Comment>;
@@ -68,7 +70,7 @@ const PULL_FIELDS = `
   comments(last: 50) { nodes { id author { login __typename } body createdAt url } }
   reviews(last: 30) { nodes { id author { login __typename } body submittedAt url state } }
   commits(last: 1) {
-    nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
       __typename
       ... on CheckRun { name conclusion status detailsUrl databaseId checkSuite { app { slug } } }
       ... on StatusContext { context state targetUrl }
@@ -133,6 +135,7 @@ type RawPull = {
     nodes: Array<{
       commit: {
         statusCheckRollup: {
+          state: string;
           contexts: {
             nodes: Array<
               | {
@@ -183,6 +186,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
   mergeStateStatus: pull.mergeStateStatus,
   reviewDecision: pull.reviewDecision,
   updatedAt: pull.updatedAt,
+  version: versionOf(pull),
   threads: pull.reviewThreads.nodes.map((t) => ({
     id: t.id,
     isResolved: t.isResolved,
@@ -222,17 +226,101 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
   ),
 });
 
+/**
+ * A full PR costs about 50 GitHub API points (threads x comments), so polling every PR
+ * every minute runs through the 5,000 points/hour. Polls fetch these cheap fields instead,
+ * and only fetch a PR in full when they changed.
+ */
+const SUMMARY_FIELDS = `
+  number updatedAt headRefOid mergeable mergeStateStatus reviewDecision isDraft state
+  repository { owner { login } name }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+`;
+
+type RawSummary = {
+  number: number;
+  updatedAt: string;
+  headRefOid: string;
+  mergeable: string;
+  mergeStateStatus: string;
+  reviewDecision: string | null;
+  isDraft: boolean;
+  state: string;
+  repository: { owner: { login: string }; name: string };
+  commits: {
+    nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }>;
+  };
+};
+
+export type PullSummary = {
+  owner: string;
+  repo: string;
+  number: number;
+  state: string;
+  // Kept apart from the version: GitHub answers UNKNOWN until it has computed them
+  mergeable: string;
+  mergeStateStatus: string;
+  version: string;
+};
+
+// updatedAt covers pushes, comments and reviews, but not CI finishing
+const versionOf = (
+  pull: Omit<
+    RawSummary,
+    "number" | "repository" | "mergeable" | "mergeStateStatus"
+  >,
+) =>
+  hash({
+    updatedAt: pull.updatedAt,
+    head: pull.headRefOid,
+    reviewDecision: pull.reviewDecision,
+    isDraft: pull.isDraft,
+    state: pull.state,
+    checks: pull.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+  });
+
+const toSummary = (pull: RawSummary): PullSummary => ({
+  owner: pull.repository.owner.login,
+  repo: pull.repository.name,
+  number: pull.number,
+  state: pull.state,
+  mergeable: pull.mergeable,
+  mergeStateStatus: pull.mergeStateStatus,
+  version: versionOf(pull),
+});
+
 const search = async (token: string, query: string) => {
   const data = await graphql<{
-    search: { nodes: Array<RawPull | Record<string, never>> };
+    search: { nodes: Array<RawSummary | Record<string, never>> };
   }>(
     token,
-    `query($q: String!) { search(query: $q, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PULL_FIELDS} } } } }`,
+    `query($q: String!) { search(query: $q, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${SUMMARY_FIELDS} } } } }`,
     { q: query },
   );
   return data.search.nodes
-    .filter((n): n is RawPull => "number" in n)
-    .map(toSnapshot);
+    .filter((n): n is RawSummary => "number" in n)
+    .map(toSummary);
+};
+
+/** One PR's summary: about 1 point, and asking starts GitHub's mergeability computation */
+export const fetchPullSummary = async (
+  token: string,
+  owner: string,
+  name: string,
+  number: number,
+) => {
+  const data = await graphql<{
+    repository: { pullRequest: RawSummary | null } | null;
+  }>(
+    token,
+    `query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${SUMMARY_FIELDS} } }
+    }`,
+    { owner, name, number },
+  );
+  const pull = data.repository?.pullRequest;
+  if (!pull) throw new Error(`${owner}/${name}#${number} not found`);
+  return toSummary(pull);
 };
 
 /** One PR, wherever it is: for items added by hand */
@@ -262,9 +350,9 @@ const repoQualifiers = (repos: Array<{ owner: string; name: string }>) =>
 // GitHub limits the search query length: batch the repositories
 const inBatches = async (
   repos: Array<{ owner: string; name: string }>,
-  fetch: (qualifiers: string) => Promise<Array<PullSnapshot>>,
+  fetch: (qualifiers: string) => Promise<Array<PullSummary>>,
 ) => {
-  const results: Array<PullSnapshot> = [];
+  const results: Array<PullSummary> = [];
   for (let i = 0; i < repos.length; i += 10) {
     results.push(...(await fetch(repoQualifiers(repos.slice(i, i + 10)))));
   }
@@ -296,7 +384,7 @@ export const fetchReviewPulls = async (
       `is:pr is:open archived:false reviewed-by:@me -author:@me ${q}`,
     ),
   );
-  const key = (pull: PullSnapshot) =>
+  const key = (pull: PullSummary) =>
     `${pull.owner}/${pull.repo}#${pull.number}`;
   const requestedKeys = new Set(requested.map(key));
   return [

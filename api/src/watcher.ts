@@ -7,9 +7,11 @@ import {
   analyzeAuthored,
   fetchAuthoredPulls,
   fetchPull,
+  fetchPullSummary,
   fetchReviewPulls,
   hash,
   type PullSnapshot,
+  type PullSummary,
 } from "./github/pulls";
 import {
   fetchIssue,
@@ -265,6 +267,67 @@ const closeMissing = async (
   }
 };
 
+const known = (pull: { mergeable?: string; mergeStateStatus?: string }) =>
+  pull.mergeable !== "UNKNOWN" && pull.mergeStateStatus !== "UNKNOWN";
+
+/**
+ * The full PR behind a poll's summary: the stored snapshot while the summary's version
+ * hasn't moved, else a fresh fetch. GitHub computes mergeability lazily and answers
+ * UNKNOWN until it has (each push to the base branch resets it): asking for the one PR
+ * starts the computation, and until it's done the last known values stay.
+ */
+const resolvePull = async (
+  token: string,
+  kind: "AUTHORED_PR" | "REVIEW_REQUEST",
+  repositoryId: string,
+  summary: PullSummary,
+) => {
+  const existing = await db.workItem.findUnique({
+    where: {
+      kind_repositoryId_externalId: {
+        kind,
+        repositoryId,
+        externalId: String(summary.number),
+      },
+    },
+  });
+  const previous = existing?.snapshot as unknown as PullSnapshot | undefined;
+  const pull =
+    previous?.version === summary.version
+      ? previous
+      : await fetchPull(token, summary.owner, summary.repo, summary.number);
+
+  if (known(summary)) {
+    return {
+      ...pull,
+      mergeable: summary.mergeable,
+      mergeStateStatus: summary.mergeStateStatus,
+    };
+  }
+  if (pull !== previous && known(pull)) return pull;
+  // Only the user's own PRs show whether they can be merged
+  const single =
+    kind === "AUTHORED_PR"
+      ? await fetchPullSummary(
+          token,
+          summary.owner,
+          summary.repo,
+          summary.number,
+        )
+      : null;
+  const fallback =
+    single && known(single)
+      ? single
+      : previous && known(previous)
+        ? previous
+        : pull;
+  return {
+    ...pull,
+    mergeable: fallback.mergeable,
+    mergeStateStatus: fallback.mergeStateStatus,
+  };
+};
+
 const repoFor = (repos: Array<Repository>, owner: string, name: string) =>
   repos.find(
     (r) =>
@@ -284,18 +347,28 @@ const pollGithub = async (repos: Array<Repository>) => {
   const seen: Array<Seen> = [];
   let queued = false;
 
-  for (const pull of authored) {
-    const repo = repoFor(repos, pull.owner, pull.repo);
+  for (const summary of authored) {
+    const repo = repoFor(repos, summary.owner, summary.repo);
     if (!repo) continue;
-    const observation = pullObservation("AUTHORED_PR", repo.id, pull, login);
+    const observation = pullObservation(
+      "AUTHORED_PR",
+      repo.id,
+      await resolvePull(token, "AUTHORED_PR", repo.id, summary),
+      login,
+    );
     seen.push(observation);
     queued = (await observe(observation)) || queued;
   }
 
-  for (const { pull, requested } of reviews) {
-    const repo = repoFor(repos, pull.owner, pull.repo);
+  for (const { pull: summary, requested } of reviews) {
+    const repo = repoFor(repos, summary.owner, summary.repo);
     if (!repo) continue;
-    const observation = pullObservation("REVIEW_REQUEST", repo.id, pull, login);
+    const observation = pullObservation(
+      "REVIEW_REQUEST",
+      repo.id,
+      await resolvePull(token, "REVIEW_REQUEST", repo.id, summary),
+      login,
+    );
     seen.push(observation);
     queued =
       (await observe(
@@ -382,14 +455,14 @@ const pollManual = async () => {
         (await observe(issueObservation(item.repositoryId, issue))) || queued;
     } else {
       if (!token || !login) continue;
-      const pull = await fetchPull(
+      const summary = await fetchPullSummary(
         token,
         item.repository.owner,
         item.repository.name,
         Number(item.externalId),
       );
       if (
-        pull.state !== "OPEN" &&
+        summary.state !== "OPEN" &&
         !["RUNNING", "APPLYING"].includes(item.status)
       ) {
         await closeItem(item);
@@ -397,7 +470,12 @@ const pollManual = async () => {
       }
       queued =
         (await observe(
-          pullObservation(item.kind, item.repositoryId, pull, login),
+          pullObservation(
+            item.kind,
+            item.repositoryId,
+            await resolvePull(token, item.kind, item.repositoryId, summary),
+            login,
+          ),
         )) || queued;
     }
   }

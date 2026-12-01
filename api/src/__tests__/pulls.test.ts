@@ -18,6 +18,7 @@ const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
   headSha: "abc",
   mergeable: "MERGEABLE",
   updatedAt: "2026-11-30T10:00:00Z",
+  version: "v1",
   threads: [],
   comments: [],
   checks: [],
