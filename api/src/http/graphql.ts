@@ -121,6 +121,19 @@ const handler = server()({
         ? undefined
         : (snapshot.reviewDecision ?? undefined);
     },
+    myReview: async (item) => {
+      if (item.kind !== "REVIEW_REQUEST") return undefined;
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      const login = await getSetting(SETTINGS.githubLogin);
+      // Reviews come oldest first; a dismissed review no longer counts
+      return (snapshot.reviews ?? [])
+        .filter(
+          (r) =>
+            r.author === login &&
+            ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(r.state),
+        )
+        .at(-1)?.state;
+    },
     activityAt: (item) =>
       activityAt(item as unknown as { snapshot: unknown; updatedAt: Date }),
     reasons: (item) => {

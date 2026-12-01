@@ -237,6 +237,7 @@ export const Inbox = () => {
       "activityAt",
       "canMerge",
       "reviewDecision",
+      "myReview",
       "author",
       { repository: ["owner", "name"] },
       { proposal: ["summary"] },
@@ -359,7 +360,7 @@ export const Inbox = () => {
                         <GitMerge size={12} /> Merge on GitHub
                       </a>
                     ) : (
-                      <Status status={displayStatus(item)} />
+                      <Status item={item} />
                     )}
                     <span className={ui.subtle}>
                       {timeAgo(item.activityAt)}

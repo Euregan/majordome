@@ -49,6 +49,31 @@ export const displayStatus = (item: {
     ? "WAITING_APPROVAL"
     : item.status;
 
+const MY_REVIEWS: Record<string, { label: string; color: string }> = {
+  APPROVED: { label: "You approved", color: theme.color.foreground.positive },
+  CHANGES_REQUESTED: { label: "You asked for changes", color: theme.color.foreground.negative },
+  COMMENTED: { label: "You commented", color: theme.color.foreground.subtle },
+};
+
+const REVIEW_DECISIONS: Record<string, { label: string; color: string }> = {
+  APPROVED: { label: "Approved", color: theme.color.foreground.positive },
+  CHANGES_REQUESTED: { label: "Changes requested", color: theme.color.foreground.negative },
+};
+
+/** The status badge: idle PRs say where the review stands rather than just "Watching" */
+export const statusBadge = (item: Parameters<typeof displayStatus>[0] & { myReview: string | null }) => {
+  const status = displayStatus(item);
+  const idle = status === "WATCHING" || status === "DISMISSED" || status === "DONE";
+  const review = !idle
+    ? undefined
+    : item.kind === "REVIEW_REQUEST"
+      ? (item.myReview && MY_REVIEWS[item.myReview]) || { label: "Not reviewed yet", color: theme.color.foreground.warning }
+      : item.kind === "AUTHORED_PR" && item.reviewDecision
+        ? REVIEW_DECISIONS[item.reviewDecision]
+        : undefined;
+  return { status, label: review?.label ?? STATUS_LABELS[status], color: review?.color ?? STATUS_COLORS[status] };
+};
+
 export const timeAgo = (date: Date) => {
   const seconds = Math.round((Date.now() - date.getTime()) / 1000);
   if (seconds < 60) return "just now";

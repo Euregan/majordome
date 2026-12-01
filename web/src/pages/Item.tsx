@@ -17,7 +17,7 @@ import { GuidelineEditor } from "../components/GuidelineEditor";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
-import { displayStatus, outcome, timeAgo } from "../labels";
+import { outcome, timeAgo } from "../labels";
 import { usePoll } from "../poll";
 import * as ui from "../ui.css";
 
@@ -122,6 +122,7 @@ export const Item = ({ id }: { id: string }) => {
     "branch",
     "canMerge",
     "reviewDecision",
+    "myReview",
     "author",
     "reasons",
     "outdated",
@@ -251,7 +252,7 @@ export const Item = ({ id }: { id: string }) => {
               {item.manual && <> · added by hand</>}
             </div>
           </div>
-          <Status status={displayStatus(item)} />
+          <Status item={item} />
         </div>
         {item.outdated && (
           <div className={ui.notice}>
