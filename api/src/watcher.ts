@@ -10,7 +10,6 @@ import {
   fetchPull,
   fetchPullSummary,
   fetchReviewPulls,
-  hash,
   type PullSnapshot,
   type PullSummary,
 } from "./github/pulls";
@@ -19,7 +18,8 @@ import {
   listTriageIssues,
   type IssueSnapshot,
 } from "./linear/client";
-import { reviewMarks } from "./proposal";
+import { proposalStarted, reviewMarks } from "./proposal";
+import { changedSince, fingerprint } from "./fingerprint";
 import { getNumberSetting, getSetting, SETTINGS } from "./settings";
 import { wakeScheduler } from "./scheduler";
 
@@ -107,7 +107,7 @@ export const analyze = (
     ? {
         // One attempt per issue; the user can ask for more from the web app
         actionable: true,
-        fingerprint: hash({ issue: snapshot.id }),
+        fingerprint: fingerprint({ issue: snapshot.id }),
         reasons: [`New in triage (${snapshot.priority})`],
       }
     : kind === "AUTHORED_PR"
@@ -156,7 +156,14 @@ const observe = async (o: Observation) => {
     });
   }
 
-  const changed = existing.fingerprint !== o.fingerprint;
+  const changed = changedSince(existing.fingerprint, o.fingerprint);
+  if (!changed && existing.fingerprint !== o.fingerprint) {
+    // Same state in a newer fingerprint format: compare against it from now on
+    await db.workItem.update({
+      where: { id: existing.id },
+      data: { fingerprint: o.fingerprint },
+    });
+  }
 
   const queue = async () => {
     await db.workItem.update({
@@ -182,11 +189,8 @@ const observe = async (o: Observation) => {
       return false;
     case "READY": {
       const marks = reviewMarks(existing.proposal);
-      // A proposal stored without a worktree hash counts as started: its worktree may hold the user's edits
       const untouched =
-        changed &&
-        !marks.edited &&
-        marks.worktreeHash === (await worktreeHash(existing.id));
+        changed && !proposalStarted(marks, await worktreeHash(existing.id));
       if (untouched && o.actionable) return queue();
       // The user reviewed this head themselves, on GitHub: Claude's review is moot even if they'd started on it
       const reviewedByUser = o.kind === "REVIEW_REQUEST" && !o.actionable;

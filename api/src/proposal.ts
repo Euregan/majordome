@@ -43,6 +43,10 @@ export const toProposal = (raw: unknown): Proposal => {
  */
 type ReviewMarks = { edited: boolean; worktreeHash: string | null };
 
+/** Whether the user has started on a proposal. One stored before this was recorded counts as untouched. */
+export const proposalStarted = (marks: ReviewMarks, currentWorktreeHash: string) =>
+  marks.edited || (marks.worktreeHash !== null && marks.worktreeHash !== currentWorktreeHash);
+
 export const reviewMarks = (raw: unknown): ReviewMarks => {
   const value = (raw ?? {}) as Record<string, unknown>;
   return { edited: value.edited === true, worktreeHash: string(value.worktreeHash) };

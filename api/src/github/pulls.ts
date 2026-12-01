@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { fingerprint as toFingerprint } from "../fingerprint";
 import { graphql } from "./client";
 
 export type Comment = {
@@ -460,7 +461,7 @@ export const analyzeAuthored = (pull: PullSnapshot, login: string) => {
     ...(conflicting ? [`Merge conflicts with ${pull.baseRefName}`] : []),
   ];
 
-  const fingerprint = hash({
+  const fingerprint = toFingerprint({
     head: pull.headSha,
     threads: threads.map((t) => t.comments.at(-1)!.id),
     comments: comments.map((c) => c.id),
@@ -482,7 +483,7 @@ export const analyzeReview = (pull: PullSnapshot, login: string) => {
   );
   return {
     actionable: !reviewedHead,
-    fingerprint: hash({ head: pull.headSha, reviewedHead }),
+    fingerprint: toFingerprint({ head: pull.headSha, reviewedHead }),
     reasons: reviewedHead ? [] : [`Review requested by ${pull.author}`],
   };
 };
@@ -491,5 +492,5 @@ export const analyzeReview = (pull: PullSnapshot, login: string) => {
 export const canMerge = (pull: PullSnapshot) =>
   !pull.isDraft && pull.mergeStateStatus === "CLEAN";
 
-export const hash = (value: unknown) =>
+const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
