@@ -3,7 +3,7 @@ import path from "node:path";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { db } from "../database";
 import type { Repository, Run, WorkItem } from "../generated/prisma";
-import { git, prepareWorktree, worktreeDiff, worktreeHash, type WorktreeSpec } from "../git";
+import { git, localCheckout, prepareWorktree, worktreeDiff, worktreeHash, type WorktreeSpec } from "../git";
 import { DATA_DIR, contextDir, worktreeDir } from "../paths";
 import { toProposal } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
@@ -30,7 +30,7 @@ export const claudeConfigured = () => Boolean(process.env.CLAUDE_CODE_OAUTH_TOKE
  */
 const claudeEnv = () => {
   const env: Record<string, string> = { HOME: path.join(DATA_DIR, "claude-home"), CI: "1" };
-  for (const key of ["PATH", "LANG", "TERM", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "COREPACK_ENABLE_DOWNLOAD_PROMPT"]) {
+  for (const key of ["PATH", "LANG", "TERM", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "COREPACK_ENABLE_DOWNLOAD_PROMPT", "IS_SANDBOX"]) {
     if (process.env[key]) env[key] = process.env[key]!;
   }
   return env;
@@ -93,6 +93,16 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
     }
 
     const cwd = worktreeDir(item.id);
+    // Claude Code files a session under its working directory: starting from the user's clone lets them resume it from there
+    const checkout = await localCheckout(item.repository);
+    if (checkout) {
+      prompt = [
+        `Your working copy is ${cwd}: run commands and edit files there, with absolute paths or after \`cd ${cwd}\`.`,
+        "The current directory is the user's own clone, read-only and possibly on another branch: don't read code from it either.",
+        "",
+        prompt,
+      ].join("\n");
+    }
     const head = (await git(cwd, ["rev-parse", "HEAD"])).trim();
     await mkdir(claudeEnv().HOME, { recursive: true });
     const model = await getSetting(SETTINGS.claudeModel);
@@ -105,13 +115,13 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
     for await (const message of query({
       prompt,
       options: {
-        cwd,
-        additionalDirectories: [contextDir(item.id)],
+        cwd: checkout ?? cwd,
+        additionalDirectories: checkout ? [cwd, contextDir(item.id)] : [contextDir(item.id)],
         abortController: abort,
         env: claudeEnv(),
         model: model || undefined,
         resume: revising ? previousSessionId! : undefined,
-        // The api container runs as a non-root user, which bypassPermissions requires
+        // bypassPermissions requires a non-root user, or IS_SANDBOX=1
         permissionMode: "bypassPermissions",
         allowDangerouslySkipPermissions: true,
         disallowedTools: [

@@ -96,6 +96,19 @@ export const ensureClone = (repo: Repo, auth: GitAuth) => {
   return synced;
 };
 
+/** The user's own clone of a repository, among the directories listed in LOCAL_CHECKOUTS */
+export const localCheckout = async (repo: Repo) => {
+  const slug = `${repo.owner}/${repo.name}`.toLowerCase();
+  for (const dir of (process.env.LOCAL_CHECKOUTS ?? "").split(":").filter(Boolean)) {
+    const url = (await git(dir, ["remote", "get-url", "origin"], { allowFailure: true }))
+      ?.trim()
+      .toLowerCase()
+      .replace(/\.git$/, "");
+    if (url?.endsWith(`/${slug}`) || url?.endsWith(`:${slug}`)) return dir;
+  }
+  return null;
+};
+
 const resetWorktree = async (worktree: string, target: string) => {
   await git(worktree, ["merge", "--abort"], { allowFailure: true });
   await git(worktree, ["reset", "--hard", target]);

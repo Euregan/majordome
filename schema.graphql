@@ -124,6 +124,8 @@ type Run {
   status: RunStatus!
   trigger: String!
   feedback: String
+  "Claude Code session id, to resume the conversation with `claude --resume`"
+  sessionId: String
   costUsd: Float
   error: String
   startedAt: Date!
@@ -162,6 +164,8 @@ type WorkItem {
   "What the pull request itself changes, against its base branch (empty for triage issues)"
   pullDiff: [FileDiff!]!
   worktreePath: String
+  "The user's own clone of the repository, where Claude's sessions can be resumed"
+  checkoutPath: String
   runs: [Run!]!
   error: String
   "When the PR or issue last changed on GitHub or Linear"

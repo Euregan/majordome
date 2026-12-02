@@ -1,0 +1,17 @@
+# This machine only. Rootless Docker maps container root to the host user, so running as root keeps
+# every file, including Claude Code's owner-only session files, readable on the host.
+services:
+  api:
+    user: root
+    environment:
+      IS_SANDBOX: 1
+      # The same paths as on the host, so the paths in Claude's sessions work there too
+      DATA_DIR: /home/valentin/projects/majordome/data
+      LOCAL_CHECKOUTS: /home/valentin/allgravy/allgravy
+    volumes:
+      - ./data:/home/valentin/projects/majordome/data
+      - /home/valentin/allgravy/allgravy:/home/valentin/allgravy/allgravy:ro
+      # Runs started from the clone file their sessions here, where `claude --resume` in the clone looks
+      - /home/valentin/.claude/projects/-home-valentin-allgravy-allgravy:/home/valentin/projects/majordome/data/claude-home/.claude/projects/-home-valentin-allgravy-allgravy
+  web:
+    user: root

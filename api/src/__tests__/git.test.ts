@@ -96,3 +96,25 @@ describe("splitPatch", () => {
     ]);
   });
 });
+
+describe("localCheckout", () => {
+  const setup = () => {
+    const clone = (url: string) => {
+      const dir = mkdtempSync(path.join(tmpdir(), "checkout-"));
+      sh(dir, "init", "-q");
+      sh(dir, "remote", "add", "origin", url);
+      return dir;
+    };
+    const lookalike = clone("git@github.com:xbuttersolutions/allgravy.git");
+    const ours = clone("https://github.com/ButterSolutions/allgravy.git");
+    process.env.LOCAL_CHECKOUTS = [lookalike, "/nonexistent", ours].join(":");
+    return { ours };
+  };
+
+  it("finds the clone whose origin is the repository", async () => {
+    const { ours } = setup();
+    const { localCheckout } = await import("../git");
+    expect(await localCheckout({ owner: "buttersolutions", name: "allgravy" })).toBe(ours);
+    expect(await localCheckout({ owner: "buttersolutions", name: "other" })).toBeNull();
+  });
+});

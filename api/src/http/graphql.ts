@@ -6,6 +6,7 @@ import { Prisma } from "../generated/prisma";
 import { approve, approvePull, dismiss } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
 import {
+  localCheckout,
   pullRequestDiff,
   removeWorktree,
   splitPatch,
@@ -161,6 +162,7 @@ const handler = server()({
       );
     },
     worktreePath: (item) => worktreeDir(item.id),
+    checkoutPath: async (item) => (await localCheckout(item.repository)) ?? undefined,
     runs: (item) =>
       db.run.findMany({
         where: { workItemId: item.id },

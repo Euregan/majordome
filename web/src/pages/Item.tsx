@@ -38,14 +38,29 @@ type Draft = {
 };
 
 
+const CopyCommand = ({ command }: { command: string }) => {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className={ui.spread}>
+      <code className={ui.mono} style={{ fontSize: 12, userSelect: "all" }}>
+        {command}
+      </code>
+      <button onClick={() => navigator.clipboard.writeText(command).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button>
+    </div>
+  );
+};
+
 const Runs = ({
   runs,
+  checkoutPath,
 }: {
+  checkoutPath: string | null;
   runs: Array<{
     id: string;
     status: string;
     trigger: string;
     feedback: string | null;
+    sessionId: string | null;
     costUsd: number | null;
     startedAt: Date;
     events: Array<{ id: string; at: Date; type: string; text: string }>;
@@ -71,6 +86,14 @@ const Runs = ({
           </div>
           {shown === run.id && (
             <div className={ui.stack} style={{ maxHeight: 400, overflowY: "auto" }}>
+              {run.sessionId &&
+                (checkoutPath ? (
+                  <CopyCommand command={`cd ${checkoutPath} && claude --resume ${run.sessionId}`} />
+                ) : (
+                  <div className={`${ui.mono} ${ui.subtle}`} style={{ fontSize: 12 }}>
+                    Session <span style={{ userSelect: "all" }}>{run.sessionId}</span>
+                  </div>
+                ))}
               {run.events.map((event) =>
                 event.type === "text" ? (
                   <Markdown key={event.id}>{event.text}</Markdown>
@@ -129,6 +152,7 @@ export const Item = ({ id }: { id: string }) => {
     "manual",
     "error",
     "worktreePath",
+    "checkoutPath",
     { repository: ["id", "owner", "name"] },
     {
       proposal: [
@@ -143,7 +167,7 @@ export const Item = ({ id }: { id: string }) => {
       ],
     },
     { diff: ["path", "status", "patch"] },
-    { runs: ["id", "status", "trigger", "feedback", "costUsd", "error", "startedAt", "finishedAt", { events: ["id", "at", "type", "text"] }] },
+    { runs: ["id", "status", "trigger", "feedback", "sessionId", "costUsd", "error", "startedAt", "finishedAt", { events: ["id", "at", "type", "text"] }] },
   ],
     { id }, { fetchPolicy: "cache-and-network" });
   usePoll(refetch, 3000);
@@ -560,7 +584,7 @@ export const Item = ({ id }: { id: string }) => {
         <PullRequestDiff key={runs[0]?.id ?? "none"} id={id} comments={draft?.reviewComments ?? []} />
       )}
 
-      <Runs runs={runs} />
+      <Runs runs={runs} checkoutPath={item.checkoutPath} />
     </div>
   );
 };
