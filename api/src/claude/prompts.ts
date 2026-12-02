@@ -3,9 +3,16 @@ import path from "node:path";
 import { db } from "../database";
 import type { Repository, WorkItem, WorkItemKind } from "../generated/prisma";
 import { getJobLog } from "../github/client";
-import { failingChecks, pendingComments, pendingThreads, type PullSnapshot } from "../github/pulls";
+import { git } from "../git";
+import {
+  failingChecks,
+  lastReview,
+  pendingComments,
+  pendingThreads,
+  type PullSnapshot,
+} from "../github/pulls";
 import type { IssueSnapshot } from "../linear/client";
-import { contextDir } from "../paths";
+import { contextDir, worktreeDir } from "../paths";
 
 const quote = (text: string) =>
   text
@@ -25,14 +32,20 @@ const pullMarkdown = (pull: PullSnapshot) =>
     ...pull.threads.flatMap((t) => [
       "",
       `### Thread ${t.id} on ${t.path}${t.line ? `:${t.line}` : ""}${t.isResolved ? " (resolved)" : ""}${t.isOutdated ? " (outdated)" : ""}`,
-      ...t.comments.map((c) => `@${c.author} (${c.createdAt}):\n${quote(c.body)}`),
+      ...t.comments.map(
+        (c) => `@${c.author} (${c.createdAt}):\n${quote(c.body)}`,
+      ),
     ]),
     "",
     "## Conversation",
-    ...pull.comments.map((c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`),
+    ...pull.comments.map(
+      (c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`,
+    ),
     "",
     "## Checks",
-    ...pull.checks.map((c) => `- ${c.name}: ${c.state}${c.url ? ` (${c.url})` : ""}`),
+    ...pull.checks.map(
+      (c) => `- ${c.name}: ${c.state}${c.url ? ` (${c.url})` : ""}`,
+    ),
   ].join("\n");
 
 const issueMarkdown = (issue: IssueSnapshot) =>
@@ -41,20 +54,37 @@ const issueMarkdown = (issue: IssueSnapshot) =>
     `${issue.url}, priority: ${issue.priority}${issue.labels.length ? `, labels: ${issue.labels.join(", ")}` : ""}`,
     "",
     issue.description.trim() || "(no description)",
-    ...(issue.attachments.length ? ["", "## Attachments", ...issue.attachments.map((a) => `- ${a.title}: ${a.url}`)] : []),
+    ...(issue.attachments.length
+      ? [
+          "",
+          "## Attachments",
+          ...issue.attachments.map((a) => `- ${a.title}: ${a.url}`),
+        ]
+      : []),
     "",
     "## Comments",
-    ...issue.comments.map((c) => `\n${c.author} (${c.createdAt}):\n${quote(c.body)}`),
+    ...issue.comments.map(
+      (c) => `\n${c.author} (${c.createdAt}):\n${quote(c.body)}`,
+    ),
   ].join("\n");
 
 /** Guidelines for this kind of work and repository, global ones first */
-export const guidelinesFor = async (kind: WorkItemKind, repositoryId: string) => {
+export const guidelinesFor = async (
+  kind: WorkItemKind,
+  repositoryId: string,
+) => {
   const guidelines = await db.guideline.findMany({
     where: {
       enabled: true,
-      AND: [{ OR: [{ kind: null }, { kind }] }, { OR: [{ repositoryId: null }, { repositoryId }] }],
+      AND: [
+        { OR: [{ kind: null }, { kind }] },
+        { OR: [{ repositoryId: null }, { repositoryId }] },
+      ],
     },
-    orderBy: [{ repositoryId: { sort: "asc", nulls: "first" } }, { createdAt: "asc" }],
+    orderBy: [
+      { repositoryId: { sort: "asc", nulls: "first" } },
+      { createdAt: "asc" },
+    ],
   });
   if (guidelines.length === 0) return "";
   return [
@@ -84,10 +114,21 @@ const replySchema: Schema = {
   additionalProperties: false,
   required: ["threadId", "context", "body", "resolve"],
   properties: {
-    threadId: { type: ["string", "null"], description: "Review thread id (PRRT_...) to reply to, or null for a top-level PR comment" },
-    context: { type: "string", description: "Short quote of what this reply answers" },
+    threadId: {
+      type: ["string", "null"],
+      description:
+        "Review thread id (PRRT_...) to reply to, or null for a top-level PR comment",
+    },
+    context: {
+      type: "string",
+      description: "Short quote of what this reply answers",
+    },
     body: { type: "string", description: "The reply, in markdown" },
-    resolve: { type: "boolean", description: "Resolve the thread after replying (only when the feedback is fully addressed)" },
+    resolve: {
+      type: "boolean",
+      description:
+        "Resolve the thread after replying (only when the feedback is fully addressed)",
+    },
   },
 };
 
@@ -97,8 +138,15 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
     additionalProperties: false,
     required: ["summary", "commitMessage", "replies"],
     properties: {
-      summary: { type: "string", description: "What you did and why, for the user (markdown)" },
-      commitMessage: { type: ["string", "null"], description: "Commit message for your changes, or null if you changed nothing" },
+      summary: {
+        type: "string",
+        description: "What you did and why, for the user (markdown)",
+      },
+      commitMessage: {
+        type: ["string", "null"],
+        description:
+          "Commit message for your changes, or null if you changed nothing",
+      },
       replies: { type: "array", items: replySchema },
     },
   },
@@ -107,9 +155,19 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
     additionalProperties: false,
     required: ["summary", "reviewEvent", "reviewBody", "reviewComments"],
     properties: {
-      summary: { type: "string", description: "Your assessment for the user, including anything you are unsure about (markdown)" },
-      reviewEvent: { type: "string", enum: ["COMMENT", "APPROVE", "REQUEST_CHANGES"] },
-      reviewBody: { type: "string", description: "The review's top-level comment" },
+      summary: {
+        type: "string",
+        description:
+          "Your assessment for the user, including anything you are unsure about (markdown)",
+      },
+      reviewEvent: {
+        type: "string",
+        enum: ["COMMENT", "APPROVE", "REQUEST_CHANGES"],
+      },
+      reviewBody: {
+        type: "string",
+        description: "The review's top-level comment",
+      },
       reviewComments: {
         type: "array",
         items: {
@@ -118,7 +176,11 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
           required: ["path", "line", "body"],
           properties: {
             path: { type: "string" },
-            line: { type: "integer", description: "Line number in the new version of the file; must be part of the PR's diff" },
+            line: {
+              type: "integer",
+              description:
+                "Line number in the new version of the file; must be part of the PR's diff",
+            },
             body: { type: "string" },
           },
         },
@@ -130,21 +192,42 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
     additionalProperties: false,
     required: ["summary", "commitMessage", "prTitle", "prBody"],
     properties: {
-      summary: { type: "string", description: "Root cause, the fix, and how confident you are (markdown)" },
-      commitMessage: { type: ["string", "null"], description: "Commit message, or null if you made no change" },
+      summary: {
+        type: "string",
+        description:
+          "Root cause, the fix, and how confident you are (markdown)",
+      },
+      commitMessage: {
+        type: ["string", "null"],
+        description: "Commit message, or null if you made no change",
+      },
       prTitle: { type: "string" },
-      prBody: { type: "string", description: "Pull request description (markdown)" },
+      prBody: {
+        type: "string",
+        description: "Pull request description (markdown)",
+      },
     },
   },
 };
 
 type ItemWithRepo = WorkItem & { repository: Repository };
 
+const REVIEW_STATES: Record<string, string> = {
+  APPROVED: "approved",
+  CHANGES_REQUESTED: "requested changes",
+  COMMENTED: "commented",
+};
+
 /**
  * Writes the item's context (PR threads, CI logs, issue) next to the worktree
  * and returns the task prompt.
  */
-export const buildTask = async (item: ItemWithRepo, login: string, token: string | null, conflicts: Array<string>) => {
+export const buildTask = async (
+  item: ItemWithRepo,
+  login: string,
+  token: string | null,
+  conflicts: Array<string>,
+) => {
   const dir = contextDir(item.id);
   await mkdir(dir, { recursive: true });
   const repo = `${item.repository.owner}/${item.repository.name}`;
@@ -167,10 +250,32 @@ export const buildTask = async (item: ItemWithRepo, login: string, token: string
   await writeFile(path.join(dir, "pr.md"), pullMarkdown(pull));
 
   if (item.kind === "REVIEW_REQUEST") {
+    const previous = lastReview(pull, login);
+    // A rebase or force-push drops the reviewed commit from the branch, and diffing from it would show the base's changes too
+    const since =
+      previous?.commitId &&
+      previous.commitId !== pull.headSha &&
+      (await git(
+        worktreeDir(item.id),
+        ["merge-base", "--is-ancestor", previous.commitId, "HEAD"],
+        { allowFailure: true },
+      )) !== null
+        ? previous.commitId
+        : null;
     return [
       `@${pull.author} asked the user (@${login}) to review PR #${pull.number} "${pull.title}" in ${repo}.`,
       `The PR's description, existing review threads and checks are in ${path.join(dir, "pr.md")}.`,
       `The working directory is the PR's head (${pull.headSha}). See the changes with \`git diff origin/${pull.baseRefName}...HEAD\`.`,
+      ...(previous
+        ? [
+            `The user already reviewed this PR (${REVIEW_STATES[previous.state]}${previous.commitId ? ` at ${previous.commitId.slice(0, 7)}` : ""}). Check whether the author addressed their earlier threads and review comments.`,
+          ]
+        : []),
+      ...(since
+        ? [
+            `Focus on what changed since then: \`git diff ${since}..HEAD\`. Use the full diff for context.`,
+          ]
+        : []),
       "",
       "Review it as a careful senior engineer: correctness, edge cases, security, tests, readability, consistency with the codebase.",
       "Read the surrounding code, not just the diff. Don't repeat points already raised in existing threads.",
@@ -187,10 +292,18 @@ export const buildTask = async (item: ItemWithRepo, login: string, token: string
   const logs: Array<string> = [];
   for (const check of failing) {
     if (!token || !check.jobId) continue;
-    const log = await getJobLog(token, item.repository.owner, item.repository.name, check.jobId);
+    const log = await getJobLog(
+      token,
+      item.repository.owner,
+      item.repository.name,
+      check.jobId,
+    );
     if (!log) continue;
     await mkdir(ciDir, { recursive: true });
-    const file = path.join(ciDir, `${check.name.replace(/[^\w.-]+/g, "_")}.log`);
+    const file = path.join(
+      ciDir,
+      `${check.name.replace(/[^\w.-]+/g, "_")}.log`,
+    );
     await writeFile(file, log);
     logs.push(file);
   }
@@ -207,7 +320,9 @@ export const buildTask = async (item: ItemWithRepo, login: string, token: string
         ]
       : []),
     ...(comments.length
-      ? [`- New conversation comments since the user last commented (from ${[...new Set(comments.map((c) => `@${c.author}`))].join(", ")}). Address them and draft a top-level reply (threadId null) if one is warranted.`]
+      ? [
+          `- New conversation comments since the user last commented (from ${[...new Set(comments.map((c) => `@${c.author}`))].join(", ")}). Address them and draft a top-level reply (threadId null) if one is warranted.`,
+        ]
       : []),
     ...(failing.length
       ? [

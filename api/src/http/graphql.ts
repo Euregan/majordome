@@ -18,7 +18,7 @@ import {
   getViewer,
   searchRepositories,
 } from "../github/client";
-import { canMerge, type PullSnapshot } from "../github/pulls";
+import { canMerge, lastReview, type PullSnapshot } from "../github/pulls";
 import { getLinearViewer, listTeams } from "../linear/client";
 import { repoDir, worktreeDir } from "../paths";
 import { reviewMarks, toProposal } from "../proposal";
@@ -125,15 +125,10 @@ const handler = server()({
     myReview: async (item) => {
       if (item.kind !== "REVIEW_REQUEST") return undefined;
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
-      const login = await getSetting(SETTINGS.githubLogin);
-      // Reviews come oldest first; a dismissed review no longer counts
-      return (snapshot.reviews ?? [])
-        .filter(
-          (r) =>
-            r.author === login &&
-            ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(r.state),
-        )
-        .at(-1)?.state;
+      return lastReview(
+        snapshot,
+        (await getSetting(SETTINGS.githubLogin)) ?? "",
+      )?.state;
     },
     activityAt: (item) =>
       activityAt(item as unknown as { snapshot: unknown; updatedAt: Date }),
@@ -162,7 +157,8 @@ const handler = server()({
       );
     },
     worktreePath: (item) => worktreeDir(item.id),
-    checkoutPath: async (item) => (await localCheckout(item.repository)) ?? undefined,
+    checkoutPath: async (item) =>
+      (await localCheckout(item.repository)) ?? undefined,
     runs: (item) =>
       db.run.findMany({
         where: { workItemId: item.id },

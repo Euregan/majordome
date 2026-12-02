@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { analyzeAuthored, analyzeReview, type PullSnapshot } from "../github/pulls";
+import {
+  analyzeAuthored,
+  analyzeReview,
+  lastReview,
+  type PullSnapshot,
+} from "../github/pulls";
 
-const comment = (id: string, author: string, createdAt = "2026-11-30T10:00:00Z") => ({ id, author, body: "…", createdAt, url: "" });
+const comment = (
+  id: string,
+  author: string,
+  createdAt = "2026-11-30T10:00:00Z",
+) => ({ id, author, body: "…", createdAt, url: "" });
 
 const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
   number: 1,
@@ -32,44 +41,84 @@ describe("analyzeAuthored", () => {
   });
 
   it("flags threads waiting on the user, not those they answered last", () => {
-    const thread = (id: string, last: string) => ({ id, isResolved: false, isOutdated: false, path: "a.ts", line: 1, comments: [comment(`${id}-1`, "alice"), comment(`${id}-2`, last)] });
-    const analysis = analyzeAuthored(pull({ threads: [thread("t1", "alice"), thread("t2", "me")] }), "me");
+    const thread = (id: string, last: string) => ({
+      id,
+      isResolved: false,
+      isOutdated: false,
+      path: "a.ts",
+      line: 1,
+      comments: [comment(`${id}-1`, "alice"), comment(`${id}-2`, last)],
+    });
+    const analysis = analyzeAuthored(
+      pull({ threads: [thread("t1", "alice"), thread("t2", "me")] }),
+      "me",
+    );
     expect(analysis.reasons).toEqual(["1 unresolved review thread"]);
   });
 
   it("flags human comments since the user's last one, ignoring bots", () => {
     const analysis = analyzeAuthored(
-      pull({ comments: [comment("c1", "alice"), comment("c2", "me"), comment("c3", "ci[bot]"), comment("c4", "bob")] }),
-      "me"
+      pull({
+        comments: [
+          comment("c1", "alice"),
+          comment("c2", "me"),
+          comment("c3", "ci[bot]"),
+          comment("c4", "bob"),
+        ],
+      }),
+      "me",
     );
     expect(analysis.reasons).toEqual(["1 new comment"]);
   });
 
   it("flags failing checks and conflicts, and changes fingerprint when they change", () => {
-    const failing = pull({ checks: [{ name: "test", state: "FAILURE", url: null, jobId: 1 }], mergeable: "CONFLICTING" });
+    const failing = pull({
+      checks: [{ name: "test", state: "FAILURE", url: null, jobId: 1 }],
+      mergeable: "CONFLICTING",
+    });
     const a = analyzeAuthored(failing, "me");
-    expect(a.reasons).toEqual(["CI failing: test", "Merge conflicts with main"]);
-    expect(analyzeAuthored({ ...failing, headSha: "def" }, "me").fingerprint).not.toBe(a.fingerprint);
+    expect(a.reasons).toEqual([
+      "CI failing: test",
+      "Merge conflicts with main",
+    ]);
+    expect(
+      analyzeAuthored({ ...failing, headSha: "def" }, "me").fingerprint,
+    ).not.toBe(a.fingerprint);
     expect(analyzeAuthored(failing, "me").fingerprint).toBe(a.fingerprint);
   });
 
   it("ignores pending checks", () => {
-    expect(analyzeAuthored(pull({ checks: [{ name: "test", state: "PENDING", url: null, jobId: null }] }), "me").actionable).toBe(false);
+    expect(
+      analyzeAuthored(
+        pull({
+          checks: [{ name: "test", state: "PENDING", url: null, jobId: null }],
+        }),
+        "me",
+      ).actionable,
+    ).toBe(false);
   });
 });
 
 describe("analyzeReview", () => {
   it("asks for a review of a head the user hasn't reviewed", () => {
-    expect(analyzeReview(pull({ author: "alice" }), "me")).toMatchObject({ actionable: true, reasons: ["Review requested by alice"] });
+    expect(analyzeReview(pull({ author: "alice" }), "me")).toMatchObject({
+      actionable: true,
+      reasons: ["Review requested by alice"],
+    });
   });
 
   it("has nothing to do once the user reviewed the head outside Majordome, and wakes up on the next push", () => {
-    const reviewed = pull({ author: "alice", reviews: [{ author: "me", state: "APPROVED", commitId: "abc" }] });
+    const reviewed = pull({
+      author: "alice",
+      reviews: [{ author: "me", state: "APPROVED", commitId: "abc" }],
+    });
     const pending = analyzeReview(pull({ author: "alice" }), "me");
     const done = analyzeReview(reviewed, "me");
     expect(done.actionable).toBe(false);
     expect(done.fingerprint).not.toBe(pending.fingerprint);
-    expect(analyzeReview({ ...reviewed, headSha: "def" }, "me").actionable).toBe(true);
+    expect(
+      analyzeReview({ ...reviewed, headSha: "def" }, "me").actionable,
+    ).toBe(true);
   });
 
   it("ignores other people's reviews and the user's pending one", () => {
@@ -78,5 +127,23 @@ describe("analyzeReview", () => {
       { author: "me", state: "PENDING", commitId: "abc" },
     ];
     expect(analyzeReview(pull({ reviews }), "me").actionable).toBe(true);
+  });
+});
+
+describe("lastReview", () => {
+  it("is the user's latest review that still counts", () => {
+    const reviews = [
+      { author: "me", state: "CHANGES_REQUESTED", commitId: "aaa" },
+      { author: "me", state: "APPROVED", commitId: "bbb" },
+      { author: "bob", state: "COMMENTED", commitId: "ccc" },
+      { author: "me", state: "DISMISSED", commitId: "ddd" },
+      { author: "me", state: "PENDING", commitId: "eee" },
+    ];
+    expect(lastReview(pull({ reviews }), "me")).toEqual({
+      author: "me",
+      state: "APPROVED",
+      commitId: "bbb",
+    });
+    expect(lastReview(pull(), "me")).toBeUndefined();
   });
 });

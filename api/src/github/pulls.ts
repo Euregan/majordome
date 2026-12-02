@@ -488,6 +488,16 @@ export const analyzeReview = (pull: PullSnapshot, login: string) => {
   };
 };
 
+/** The user's latest review of the PR; reviews come oldest first, and a dismissed or pending one doesn't count */
+export const lastReview = (pull: PullSnapshot, login: string) =>
+  (pull.reviews ?? [])
+    .filter(
+      (r) =>
+        r.author === login &&
+        ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].includes(r.state),
+    )
+    .at(-1);
+
 /** The user's PR can be merged right now, as far as GitHub is concerned */
 export const canMerge = (pull: PullSnapshot) =>
   !pull.isDraft && pull.mergeStateStatus === "CLEAN";

@@ -51,27 +51,51 @@ export const displayStatus = (item: {
 
 const MY_REVIEWS: Record<string, { label: string; color: string }> = {
   APPROVED: { label: "You approved", color: theme.color.foreground.positive },
-  CHANGES_REQUESTED: { label: "You asked for changes", color: theme.color.foreground.negative },
+  CHANGES_REQUESTED: {
+    label: "You asked for changes",
+    color: theme.color.foreground.negative,
+  },
   COMMENTED: { label: "You commented", color: theme.color.foreground.subtle },
 };
 
 const REVIEW_DECISIONS: Record<string, { label: string; color: string }> = {
   APPROVED: { label: "Approved", color: theme.color.foreground.positive },
-  CHANGES_REQUESTED: { label: "Changes requested", color: theme.color.foreground.negative },
+  CHANGES_REQUESTED: {
+    label: "Changes requested",
+    color: theme.color.foreground.negative,
+  },
 };
 
-/** The status badge: idle PRs say where the review stands rather than just "Watching" */
-export const statusBadge = (item: Parameters<typeof displayStatus>[0] & { myReview: string | null }) => {
+/**
+ * The status badge: idle PRs say where the review stands rather than just "Watching".
+ * A busy review keeps the user's previous review aside, so a re-review is obvious.
+ */
+export const statusBadge = (
+  item: Parameters<typeof displayStatus>[0] & { myReview: string | null },
+) => {
   const status = displayStatus(item);
-  const idle = status === "WATCHING" || status === "DISMISSED" || status === "DONE";
+  const idle =
+    status === "WATCHING" || status === "DISMISSED" || status === "DONE";
+  const myReview =
+    item.kind === "REVIEW_REQUEST" && item.myReview
+      ? MY_REVIEWS[item.myReview]
+      : undefined;
   const review = !idle
     ? undefined
     : item.kind === "REVIEW_REQUEST"
-      ? (item.myReview && MY_REVIEWS[item.myReview]) || { label: "Not reviewed yet", color: theme.color.foreground.warning }
+      ? myReview || {
+          label: "Not reviewed yet",
+          color: theme.color.foreground.warning,
+        }
       : item.kind === "AUTHORED_PR" && item.reviewDecision
         ? REVIEW_DECISIONS[item.reviewDecision]
         : undefined;
-  return { status, label: review?.label ?? STATUS_LABELS[status], color: review?.color ?? STATUS_COLORS[status] };
+  return {
+    status,
+    label: review?.label ?? STATUS_LABELS[status],
+    color: review?.color ?? STATUS_COLORS[status],
+    previousReview: idle ? undefined : myReview,
+  };
 };
 
 export const timeAgo = (date: Date) => {
@@ -83,8 +107,15 @@ export const timeAgo = (date: Date) => {
 };
 
 /** What approving does, in one line */
-export const outcome = (item: { kind: keyof typeof KIND_LABELS; number?: number | null; identifier?: string | null; branch?: string | null }) => {
-  if (item.kind === "AUTHORED_PR") return `Approving pushes to your existing PR #${item.number} (${item.branch}) and posts your replies.`;
-  if (item.kind === "REVIEW_REQUEST") return `Approving submits your review on #${item.number}. No code is pushed.`;
+export const outcome = (item: {
+  kind: keyof typeof KIND_LABELS;
+  number?: number | null;
+  identifier?: string | null;
+  branch?: string | null;
+}) => {
+  if (item.kind === "AUTHORED_PR")
+    return `Approving pushes to your existing PR #${item.number} (${item.branch}) and posts your replies.`;
+  if (item.kind === "REVIEW_REQUEST")
+    return `Approving submits your review on #${item.number}. No code is pushed.`;
   return `Approving opens a new draft PR for ${item.identifier} from branch ${item.branch}.`;
 };
