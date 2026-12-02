@@ -25,19 +25,61 @@ const Note = ({ body }: { body: string }) => (
       whiteSpace: "pre-wrap",
     }}
   >
-    <div className={ui.row} style={{ color: theme.color.foreground.active, fontWeight: 600, marginBottom: 4 }}>
+    <div
+      className={ui.row}
+      style={{
+        color: theme.color.foreground.active,
+        fontWeight: 600,
+        marginBottom: 4,
+      }}
+    >
       <MessageSquare size={12} /> Claude's comment
     </div>
     {body}
   </div>
 );
 
-export const Diff = ({ files, comments = [] }: { files: Array<FileDiff>; comments?: Array<Comment> }) => {
+// GitHub cuts a review comment's hunk at the commented line, so the line counts in its header are too high
+const hunkPatch = (path: string, hunk: string) => {
+  const lines = hunk.split("\n").slice(1);
+  const count = (sign: string) =>
+    lines.filter((line) => line[0] === " " || line[0] === sign).length;
+  return `--- ${path}\n+++ ${path}\n${hunk.replace(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/, `@@ -$1,${count("-")} +$2,${count("+")} @@`)}`;
+};
+
+export const Hunk = ({ path, hunk }: { path: string; hunk: string }) => {
+  const colorMode = useResolvedColorMode();
+  return (
+    <PatchDiff
+      patch={hunkPatch(path, hunk)}
+      options={{
+        themeType: colorMode,
+        diffStyle: "unified",
+        overflow: "wrap",
+        disableFileHeader: true,
+        hunkSeparators: "simple",
+      }}
+    />
+  );
+};
+
+export const Diff = ({
+  files,
+  comments = [],
+}: {
+  files: Array<FileDiff>;
+  comments?: Array<Comment>;
+}) => {
   const colorMode = useResolvedColorMode();
   const [split, setSplit] = useState(false);
   const commented = new Set(comments.map((c) => c.path));
   const [open, setOpen] = useState<Set<string>>(
-    () => new Set(files.length <= EXPAND_ALL_UP_TO ? files.map((f) => f.path) : files.filter((f) => commented.has(f.path)).map((f) => f.path))
+    () =>
+      new Set(
+        files.length <= EXPAND_ALL_UP_TO
+          ? files.map((f) => f.path)
+          : files.filter((f) => commented.has(f.path)).map((f) => f.path),
+      ),
   );
 
   if (files.length === 0) return <p className={ui.subtle}>No file changes.</p>;
@@ -59,11 +101,14 @@ export const Diff = ({ files, comments = [] }: { files: Array<FileDiff>; comment
         <button onClick={() => setSplit(true)} disabled={split}>
           Split
         </button>
-        <button onClick={() => setOpen(new Set(files.map((f) => f.path)))}>Expand all</button>
+        <button onClick={() => setOpen(new Set(files.map((f) => f.path)))}>
+          Expand all
+        </button>
         <button onClick={() => setOpen(new Set())}>Collapse all</button>
         <span className={ui.subtle}>
           {files.length} file{files.length > 1 ? "s" : ""}
-          {comments.length > 0 && ` · ${comments.length} comment${comments.length > 1 ? "s" : ""}`}
+          {comments.length > 0 &&
+            ` · ${comments.length} comment${comments.length > 1 ? "s" : ""}`}
         </span>
       </div>
       {files.map((file) => {
@@ -71,13 +116,20 @@ export const Diff = ({ files, comments = [] }: { files: Array<FileDiff>; comment
         const expanded = open.has(file.path);
         return (
           <div key={file.path} className={ui.stack} style={{ gap: 4 }}>
-            <div className={ui.spread} style={{ cursor: "pointer" }} onClick={() => toggle(file.path)}>
+            <div
+              className={ui.spread}
+              style={{ cursor: "pointer" }}
+              onClick={() => toggle(file.path)}
+            >
               <span className={ui.mono}>
                 {expanded ? "▾" : "▸"} {file.path}
               </span>
               <span className={ui.row}>
                 {fileComments.length > 0 && (
-                  <span className={ui.badge} style={{ color: theme.color.foreground.active }}>
+                  <span
+                    className={ui.badge}
+                    style={{ color: theme.color.foreground.active }}
+                  >
                     <MessageSquare size={12} /> {fileComments.length}
                   </span>
                 )}
@@ -88,9 +140,20 @@ export const Diff = ({ files, comments = [] }: { files: Array<FileDiff>; comment
               (file.patch.includes("@@") ? (
                 <PatchDiff<{ body: string }, undefined>
                   patch={file.patch}
-                  options={{ themeType: colorMode, diffStyle: split ? "split" : "unified", overflow: "wrap", disableFileHeader: true }}
-                  lineAnnotations={fileComments.map((c) => ({ side: "additions", lineNumber: c.line, metadata: { body: c.body } }))}
-                  renderAnnotation={(annotation) => <Note body={annotation.metadata.body} />}
+                  options={{
+                    themeType: colorMode,
+                    diffStyle: split ? "split" : "unified",
+                    overflow: "wrap",
+                    disableFileHeader: true,
+                  }}
+                  lineAnnotations={fileComments.map((c) => ({
+                    side: "additions",
+                    lineNumber: c.line,
+                    metadata: { body: c.body },
+                  }))}
+                  renderAnnotation={(annotation) => (
+                    <Note body={annotation.metadata.body} />
+                  )}
                 />
               ) : (
                 // Binary files and mode-only changes have no hunks to render

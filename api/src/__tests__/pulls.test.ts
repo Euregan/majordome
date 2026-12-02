@@ -47,6 +47,7 @@ describe("analyzeAuthored", () => {
       isOutdated: false,
       path: "a.ts",
       line: 1,
+      diffHunk: null,
       comments: [comment(`${id}-1`, "alice"), comment(`${id}-2`, last)],
     });
     const analysis = analyzeAuthored(

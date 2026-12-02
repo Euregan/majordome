@@ -1,16 +1,20 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { theme } from "./theme.css";
 
+export const contentWidth = 1100;
+
 export const app = style({
   fontFamily: theme.font.main,
   color: theme.color.foreground.default,
-  maxWidth: 1100,
+  maxWidth: contentWidth,
   margin: "0 auto",
   padding: theme.spacing.large,
   display: "flex",
   flexDirection: "column",
   gap: theme.spacing.large,
-  "@media": { "screen and (max-width: 600px)": { padding: theme.spacing.medium } },
+  "@media": {
+    "screen and (max-width: 600px)": { padding: theme.spacing.medium },
+  },
 });
 
 export const nav = style({
@@ -43,7 +47,10 @@ export const link = style({
 
 export const activeLink = style([
   link,
-  { color: theme.color.foreground.active, background: theme.color.background.hover },
+  {
+    color: theme.color.foreground.active,
+    background: theme.color.background.hover,
+  },
 ]);
 
 globalStyle("body", { margin: 0, background: theme.color.background.page });

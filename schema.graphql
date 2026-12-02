@@ -101,6 +101,8 @@ type ReviewThread {
   path: String!
   line: Int
   isResolved: Boolean!
+  "The code the thread is about: a diff hunk that ends at the commented line"
+  diffHunk: String
   comments: [PullComment!]!
 }
 
@@ -238,14 +240,25 @@ type Mutation {
   setSetting(key: String!, value: String!): String
 
   addRepository(fullName: String!): Repository!
-  updateRepository(id: ID!, enabled: Boolean, defaultBranch: String): Repository!
+  updateRepository(
+    id: ID!
+    enabled: Boolean
+    defaultBranch: String
+  ): Repository!
   removeRepository(id: ID!): Boolean!
 
   "Fetches the teams of the connected Linear workspace"
   syncLinearTeams: [LinearTeam!]!
   updateLinearTeam(id: ID!, enabled: Boolean, repositoryId: ID): LinearTeam!
 
-  saveGuideline(id: ID, title: String!, body: String!, kind: WorkItemKind, repositoryId: ID, enabled: Boolean!): Guideline!
+  saveGuideline(
+    id: ID
+    title: String!
+    body: String!
+    kind: WorkItemKind
+    repositoryId: ID
+    enabled: Boolean!
+  ): Guideline!
   deleteGuideline(id: ID!): Boolean!
 
   "Polls GitHub and Linear now"

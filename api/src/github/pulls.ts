@@ -16,6 +16,8 @@ export type Thread = {
   isOutdated: boolean;
   path: string;
   line: number | null;
+  // The code the thread is about: a diff hunk that ends at the commented line
+  diffHunk: string | null;
   comments: Array<Comment>;
 };
 
@@ -69,7 +71,7 @@ const PULL_FIELDS = `
   reviewThreads(first: 100) {
     nodes {
       id isResolved isOutdated path line
-      comments(first: 50) { nodes { id author { login __typename } body createdAt url } }
+      comments(first: 50) { nodes { id author { login __typename } body createdAt url diffHunk } }
     }
   }
   comments(last: 50) { nodes { id author { login __typename } body createdAt url } }
@@ -122,7 +124,7 @@ type RawPull = {
       isOutdated: boolean;
       path: string;
       line: number | null;
-      comments: { nodes: Array<RawComment> };
+      comments: { nodes: Array<RawComment & { diffHunk: string }> };
     }>;
   };
   comments: { nodes: Array<RawComment> };
@@ -199,6 +201,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
     isOutdated: t.isOutdated,
     path: t.path,
     line: t.line,
+    diffHunk: t.comments.nodes[0]?.diffHunk ?? null,
     comments: t.comments.nodes.map(comment),
   })),
   reviews: pull.reviews.nodes.map((r) => ({
@@ -275,7 +278,7 @@ export type PullSummary = {
 };
 
 // Bumped when PullSnapshot gains fields, so stored snapshots are fetched again
-const SNAPSHOT_SHAPE = 2;
+const SNAPSHOT_SHAPE = 3;
 
 // updatedAt covers pushes, comments and reviews, but not CI finishing
 const versionOf = (

@@ -37,6 +37,9 @@ import * as css from "./Item.css";
 const Diff = lazy(() =>
   import("../components/Diff").then((m) => ({ default: m.Diff })),
 );
+const Hunk = lazy(() =>
+  import("../components/Diff").then((m) => ({ default: m.Hunk })),
+);
 
 type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
@@ -256,6 +259,7 @@ export const Item = ({ id }: { id: string }) => {
           "path",
           "line",
           "isResolved",
+          "diffHunk",
           { comments: ["author", "body", "url", "createdAt"] },
         ],
       },
@@ -672,25 +676,38 @@ export const Item = ({ id }: { id: string }) => {
                 const index = draft.replies.findIndex(
                   (r) => r.threadId === thread.id,
                 );
+                const location = `${thread.path}${thread.line ? `:${thread.line}` : ""}${thread.isResolved ? " (resolved)" : ""}`;
+                const headerClass = `${css.threadHeader} ${ui.mono} ${ui.subtle}`;
                 return (
-                  <div key={thread.id} className={css.thread}>
-                    <div
-                      className={`${css.threadHeader} ${ui.mono} ${ui.subtle}`}
-                    >
-                      {thread.path}
-                      {thread.line ? `:${thread.line}` : ""}
-                      {thread.isResolved ? " (resolved)" : ""}
-                    </div>
-                    <PullComments comments={thread.comments} />
-                    <div className={css.reply}>
-                      {index === -1 ? (
-                        <span className={ui.subtle}>No reply</span>
+                  <div key={thread.id} className={css.threadSlot}>
+                    <div className={css.thread}>
+                      {thread.diffHunk ? (
+                        <details>
+                          <summary className={headerClass}>{location}</summary>
+                          <div className={css.code}>
+                            <Suspense
+                              fallback={
+                                <p className={ui.subtle}>Loading code…</p>
+                              }
+                            >
+                              <Hunk path={thread.path} hunk={thread.diffHunk} />
+                            </Suspense>
+                          </div>
+                        </details>
                       ) : (
-                        <>
-                          <span className={ui.subtle}>Your reply</span>
-                          {replyEditor(draft.replies, index)}
-                        </>
+                        <div className={headerClass}>{location}</div>
                       )}
+                      <PullComments comments={thread.comments} />
+                      <div className={css.reply}>
+                        {index === -1 ? (
+                          <span className={ui.subtle}>No reply</span>
+                        ) : (
+                          <>
+                            <span className={ui.subtle}>Your reply</span>
+                            {replyEditor(draft.replies, index)}
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
