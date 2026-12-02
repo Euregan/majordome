@@ -236,7 +236,9 @@ export const buildTask = async (
     const issue = item.snapshot as unknown as IssueSnapshot;
     await writeFile(path.join(dir, "issue.md"), issueMarkdown(issue));
     return [
-      `A new issue landed in the triage queue of the user's team: ${issue.identifier} "${issue.title}".`,
+      item.manual
+        ? `The user asked you to work on a Linear issue: ${issue.identifier} "${issue.title}".`
+        : `A new issue landed in the triage queue of the user's team: ${issue.identifier} "${issue.title}".`,
       `The issue, its comments and attachments are in ${path.join(dir, "issue.md")}. The working directory is ${repo}, on a fresh branch from ${item.repository.defaultBranch}.`,
       "",
       "Investigate it and prepare a fix:",

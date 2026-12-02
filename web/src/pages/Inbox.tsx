@@ -11,9 +11,11 @@ import { Status } from "../components/Status";
 import { Avatar } from "../components/Avatar";
 import { KindBadge } from "../components/Kind";
 import {
+  DISPLAY_KIND_LABELS,
+  displayKind,
   displayStatus,
-  KIND_LABELS,
   timeAgo,
+  type DisplayKind,
   type DisplayStatus,
 } from "../labels";
 import { usePoll } from "../poll";
@@ -121,8 +123,7 @@ const Setup = () => {
   );
 };
 
-type Kind = keyof typeof KIND_LABELS;
-type Filters = { kind: Kind | ""; repository: string; author: string };
+type Filters = { kind: DisplayKind | ""; repository: string; author: string };
 
 const FILTERS_KEY = "majordome.inboxFilters";
 const NO_FILTERS: Filters = { kind: "", repository: "", author: "" };
@@ -138,8 +139,7 @@ const storedFilters = (): Filters => {
   }
 };
 
-type FilterableItem = {
-  kind: Kind;
+type FilterableItem = Parameters<typeof displayKind>[0] & {
   author: string | null;
   repository: { owner: string; name: string };
 };
@@ -148,7 +148,7 @@ const repoName = (item: FilterableItem) =>
   `${item.repository.owner}/${item.repository.name}`;
 
 const matches = (item: FilterableItem, filters: Filters) =>
-  (!filters.kind || item.kind === filters.kind) &&
+  (!filters.kind || displayKind(item) === filters.kind) &&
   (!filters.repository || repoName(item) === filters.repository) &&
   (!filters.author || item.author === filters.author);
 
@@ -165,19 +165,21 @@ const FilterBar = ({
   const authors = [
     ...new Set(items.map((i) => i.author).filter((a): a is string => !!a)),
   ].sort();
-  const count = (kind: Kind | "") =>
+  const count = (kind: DisplayKind | "") =>
     items.filter((i) => matches(i, { ...filters, kind })).length;
   const active = filters.kind || filters.repository || filters.author;
 
   return (
     <div className={ui.row}>
-      {(["", ...Object.keys(KIND_LABELS)] as Array<Kind | "">).map((kind) => (
+      {(
+        ["", ...Object.keys(DISPLAY_KIND_LABELS)] as Array<DisplayKind | "">
+      ).map((kind) => (
         <button
           key={kind || "all"}
           className={filters.kind === kind ? ui.primary : undefined}
           onClick={() => onChange({ ...filters, kind })}
         >
-          {kind ? KIND_LABELS[kind] : "All"} ({count(kind)})
+          {kind ? DISPLAY_KIND_LABELS[kind] : "All"} ({count(kind)})
         </button>
       ))}
       {repositories.length > 1 && (
@@ -226,6 +228,7 @@ export const Inbox = () => {
     [
       "id",
       "kind",
+      "manual",
       "status",
       "title",
       "url",
@@ -314,7 +317,7 @@ export const Inbox = () => {
                 <div className={ui.spread}>
                   <div className={ui.grow}>
                     <div className={ui.row}>
-                      <KindBadge kind={item.kind} />
+                      <KindBadge kind={displayKind(item)} />
                       {item.author && <Avatar login={item.author} />}
                       <strong>{item.title}</strong>
                       {item.outdated && (

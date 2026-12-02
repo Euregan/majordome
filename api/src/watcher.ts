@@ -111,7 +111,7 @@ export const analyze = (
         // One attempt per issue; the user can ask for more from the web app
         actionable: true,
         fingerprint: fingerprint({ issue: snapshot.id }),
-        reasons: [`New in triage (${snapshot.priority})`],
+        reasons: [`Priority: ${snapshot.priority}`],
       }
     : kind === "AUTHORED_PR"
       ? analyzeAuthored(snapshot, login)

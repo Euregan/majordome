@@ -4,6 +4,20 @@ export const KIND_LABELS = {
   TRIAGE_ISSUE: "New PR from triage",
 } as const;
 
+export const DISPLAY_KIND_LABELS = {
+  ...KIND_LABELS,
+  // Display only: a Linear issue the user added by hand rather than one from the triage queue
+  MANUAL_ISSUE: "New PR from Linear",
+};
+
+export type DisplayKind = keyof typeof DISPLAY_KIND_LABELS;
+
+export const displayKind = (item: {
+  kind: keyof typeof KIND_LABELS;
+  manual: boolean;
+}): DisplayKind =>
+  item.kind === "TRIAGE_ISSUE" && item.manual ? "MANUAL_ISSUE" : item.kind;
+
 export const STATUS_LABELS = {
   WATCHING: "Watching",
   QUEUED: "Queued",

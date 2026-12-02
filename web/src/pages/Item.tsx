@@ -28,7 +28,7 @@ import { GuidelineEditor } from "../components/GuidelineEditor";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
-import { outcome, timeAgo } from "../labels";
+import { displayKind, outcome, timeAgo } from "../labels";
 import { usePoll } from "../poll";
 import * as ui from "../ui.css";
 import * as css from "./Item.css";
@@ -427,7 +427,7 @@ export const Item = ({ id }: { id: string }) => {
         <div className={ui.spread}>
           <div className={ui.grow}>
             <div className={ui.row}>
-              <KindBadge kind={item.kind} />
+              <KindBadge kind={displayKind(item)} />
               <h1 style={{ fontSize: 20 }}>{item.title}</h1>
             </div>
             <div className={ui.subtle}>
