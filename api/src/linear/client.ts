@@ -139,6 +139,36 @@ export const fetchIssue = async (apiKey: string, id: string) => {
   return toSnapshot(data.issue);
 };
 
+/** Of these PR URLs, the ones whose Linear issues (linked by the GitHub integration) were all canceled */
+export const canceledPullUrls = async (apiKey: string, urls: Array<string>) => {
+  if (urls.length === 0) return new Set<string>();
+  const data = await linear<{
+    attachments: {
+      nodes: Array<{ url: string; issue: { state: { type: string } } }>;
+    };
+  }>(
+    apiKey,
+    // Linear archives closed issues after a while: their PRs must stay canceled
+    `query($urls: [String!]) {
+      attachments(first: 250, includeArchived: true, filter: { url: { in: $urls } }) {
+        nodes { url issue { state { type } } }
+      }
+    }`,
+    { urls },
+  );
+  const links = data.attachments.nodes;
+  return new Set(
+    links
+      .filter((link) =>
+        links.every(
+          (other) =>
+            other.url !== link.url || other.issue.state.type === "canceled",
+        ),
+      )
+      .map((link) => link.url),
+  );
+};
+
 export const commentOnIssue = (apiKey: string, issueId: string, body: string) =>
   linear(
     apiKey,

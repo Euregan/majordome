@@ -14,6 +14,7 @@ import {
   type PullSummary,
 } from "./github/pulls";
 import {
+  canceledPullUrls,
   fetchIssue,
   listTriageIssues,
   type IssueSnapshot,
@@ -237,11 +238,15 @@ const observe = async (o: Observation) => {
   }
 };
 
-/** Items GitHub/Linear no longer list (merged, closed, review done, left triage) */
+const over = (issue: IssueSnapshot) =>
+  issue.state === "completed" || issue.state === "canceled";
+
+/** Items GitHub/Linear no longer list (merged, closed, review done, left triage, ticket canceled) */
 const closeMissing = async (
   kind: WorkItemKind,
   repositoryIds: Array<string>,
   seen: Array<Seen>,
+  keep?: (item: WorkItem) => Promise<boolean>,
 ) => {
   const seenIds = new Set(
     seen
@@ -259,8 +264,7 @@ const closeMissing = async (
   });
   for (const item of candidates) {
     if (seenIds.has(`${item.repositoryId}/${item.externalId}`)) continue;
-    // A prepared triage fix is still worth reviewing after someone moved the issue out of triage
-    if (kind === "TRIAGE_ISSUE" && item.status === "READY") continue;
+    if (keep && (await keep(item))) continue;
     await db.workItem.update({
       where: { id: item.id },
       data: { status: "CLOSED" },
@@ -346,12 +350,22 @@ const pollGithub = async (repos: Array<Repository>) => {
     fetchAuthoredPulls(token, repos),
     fetchReviewPulls(token, repos),
   ]);
+  const pullUrl = (pull: PullSummary) =>
+    `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
+  const linearKey = await getSetting(SETTINGS.linearApiKey);
+  // Left unseen, so closeMissing drops them like a closed PR
+  const canceled = linearKey
+    ? await canceledPullUrls(
+        linearKey,
+        [...authored, ...reviews.map((r) => r.pull)].map(pullUrl),
+      )
+    : new Set<string>();
   const seen: Array<Seen> = [];
   let queued = false;
 
   for (const summary of authored) {
     const repo = repoFor(repos, summary.owner, summary.repo);
-    if (!repo) continue;
+    if (!repo || canceled.has(pullUrl(summary))) continue;
     const observation = pullObservation(
       "AUTHORED_PR",
       repo.id,
@@ -364,7 +378,7 @@ const pollGithub = async (repos: Array<Repository>) => {
 
   for (const { pull: summary, requested } of reviews) {
     const repo = repoFor(repos, summary.owner, summary.repo);
-    if (!repo) continue;
+    if (!repo || canceled.has(pullUrl(summary))) continue;
     const observation = pullObservation(
       "REVIEW_REQUEST",
       repo.id,
@@ -417,6 +431,10 @@ const pollLinear = async () => {
     "TRIAGE_ISSUE",
     [...new Set(teams.map((t) => t.repositoryId!))],
     seen,
+    // A prepared fix is still worth reviewing after someone moved the issue out of triage, unless it's done or canceled
+    async (item) =>
+      item.status === "READY" &&
+      !over(await fetchIssue(apiKey, item.externalId)),
   );
   return queued;
 };
@@ -448,8 +466,7 @@ const pollManual = async () => {
     if (item.kind === "TRIAGE_ISSUE") {
       if (!apiKey) continue;
       const issue = await fetchIssue(apiKey, item.externalId);
-      const over = issue.state === "completed" || issue.state === "canceled";
-      if (over && !["READY", "RUNNING", "APPLYING"].includes(item.status)) {
+      if (over(issue) && !["RUNNING", "APPLYING"].includes(item.status)) {
         await closeItem(item);
         continue;
       }

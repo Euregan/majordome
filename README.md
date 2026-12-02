@@ -51,7 +51,7 @@ The stack is a pnpm workspace sharing one GraphQL schema (`schema.graphql`):
 
 | File | Role |
 | --- | --- |
-| `api/src/watcher.ts` | Polls GitHub (search API) and Linear every minute. Each item gets a fingerprint of what needs doing (thread ids, failing checks, conflict, head sha); a new fingerprint queues a Claude run. A proposal waiting for you is re-run on new activity, unless you've edited it or its worktree: then it's flagged with "New activity" instead. Items added by hand are fetched one by one. |
+| `api/src/watcher.ts` | Polls GitHub (search API) and Linear every minute. Each item gets a fingerprint of what needs doing (thread ids, failing checks, conflict, head sha); a new fingerprint queues a Claude run. A proposal waiting for you is re-run on new activity, unless you've edited it or its worktree: then it's flagged with "New activity" instead. Items added by hand are fetched one by one. A PR whose Linear tickets were all canceled is dropped like a merged one, and a prepared triage fix once its ticket is done or canceled; dropping an item deletes its worktree. |
 | `api/src/scheduler.ts` | Starts queued runs, 2 at a time by default |
 | `api/src/claude/run.ts` | Prepares the worktree, runs Claude Code, stores the structured proposal |
 | `api/src/claude/prompts.ts` | Task prompts, the rules appended to the system prompt, output JSON schemas, context files (PR threads, CI log tails, Linear issue) |
