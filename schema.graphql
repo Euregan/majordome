@@ -88,6 +88,22 @@ type Reply {
   resolve: Boolean!
 }
 
+"A comment on one of your PRs, in a review thread or the conversation"
+type PullComment {
+  author: String!
+  body: String!
+  url: String!
+  createdAt: Date!
+}
+
+type ReviewThread {
+  id: ID!
+  path: String!
+  line: Int
+  isResolved: Boolean!
+  comments: [PullComment!]!
+}
+
 type ReviewComment {
   path: String!
   line: Int!
@@ -159,6 +175,10 @@ type WorkItem {
   "Added by hand rather than found by the watcher"
   manual: Boolean!
   proposal: Proposal
+  "Your PR's review threads waiting on you, and the ones the proposal replies to"
+  threads: [ReviewThread!]!
+  "Your PR's conversation comments since you last commented"
+  newComments: [PullComment!]!
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!
   "What the pull request itself changes, against its base branch (empty for triage issues)"

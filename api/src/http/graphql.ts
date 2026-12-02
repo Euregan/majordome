@@ -18,7 +18,14 @@ import {
   getViewer,
   searchRepositories,
 } from "../github/client";
-import { canMerge, lastReview, type PullSnapshot } from "../github/pulls";
+import {
+  canMerge,
+  lastReview,
+  pendingComments,
+  pendingThreads,
+  type Comment,
+  type PullSnapshot,
+} from "../github/pulls";
 import { getLinearViewer, listTeams } from "../linear/client";
 import { repoDir, worktreeDir } from "../paths";
 import { reviewMarks, toProposal } from "../proposal";
@@ -85,6 +92,11 @@ const activityAt = (item: { snapshot: unknown; updatedAt: Date }) => {
   return updatedAt ? new Date(updatedAt) : item.updatedAt;
 };
 
+const pullComment = (comment: Comment) => ({
+  ...comment,
+  createdAt: new Date(comment.createdAt),
+});
+
 const ACTIVE_FIRST = [
   "READY",
   "FAILED",
@@ -140,6 +152,34 @@ const handler = server()({
       const { reasons } = item as unknown as { reasons: Array<string> };
       return reasons.includes(OUTDATED);
     },
+    threads: async (item) => {
+      if (item.kind !== "AUTHORED_PR") return [];
+      const { snapshot, proposal } = item as unknown as {
+        snapshot: PullSnapshot;
+        proposal: unknown;
+      };
+      const pending = pendingThreads(
+        snapshot,
+        (await getSetting(SETTINGS.githubLogin)) ?? "",
+      );
+      const replied = new Set(
+        toProposal(proposal).replies.map((reply) => reply.threadId),
+      );
+      return snapshot.threads
+        .filter((thread) => pending.includes(thread) || replied.has(thread.id))
+        .map((thread) => ({
+          ...thread,
+          comments: thread.comments.map(pullComment),
+        }));
+    },
+    newComments: async (item) => {
+      if (item.kind !== "AUTHORED_PR") return [];
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return pendingComments(
+        snapshot,
+        (await getSetting(SETTINGS.githubLogin)) ?? "",
+      ).map(pullComment);
+    },
     diff: (item) => worktreeDiff(item.id),
     pullDiff: async (item) => {
       if (item.kind === "TRIAGE_ISSUE") return [];
@@ -180,6 +220,8 @@ const handler = server()({
   Guideline: {},
   Reply: {},
   ReviewComment: {},
+  PullComment: {},
+  ReviewThread: {},
   Proposal: {},
   FileDiff: {},
   RunEvent: {},

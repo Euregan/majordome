@@ -1,6 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowLeft, BellDot, BookPlus, Check, EyeOff, ThumbsUp, ExternalLink, Play, Square, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  BellDot,
+  BookPlus,
+  Check,
+  EyeOff,
+  ThumbsUp,
+  ExternalLink,
+  Play,
+  Square,
+  Trash2,
+} from "lucide-react";
 import {
   useApproveMutation,
   useCancelRunMutation,
@@ -20,23 +31,30 @@ import { KindBadge } from "../components/Kind";
 import { outcome, timeAgo } from "../labels";
 import { usePoll } from "../poll";
 import * as ui from "../ui.css";
+import * as css from "./Item.css";
 
 // The diff renderer bundles syntax highlighting: load it only when needed
-const Diff = lazy(() => import("../components/Diff").then((m) => ({ default: m.Diff })));
+const Diff = lazy(() =>
+  import("../components/Diff").then((m) => ({ default: m.Diff })),
+);
 
 type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
 type Draft = {
   summary: string;
   commitMessage: string;
-  replies: Array<{ threadId: string | null; context: string; body: string; resolve: boolean }>;
+  replies: Array<{
+    threadId: string | null;
+    context: string;
+    body: string;
+    resolve: boolean;
+  }>;
   reviewEvent: ReviewEvent;
   reviewBody: string;
   reviewComments: Array<{ path: string; line: number; body: string }>;
   prTitle: string;
   prBody: string;
 };
-
 
 const CopyCommand = ({ command }: { command: string }) => {
   const [copied, setCopied] = useState(false);
@@ -45,7 +63,13 @@ const CopyCommand = ({ command }: { command: string }) => {
       <code className={ui.mono} style={{ fontSize: 12, userSelect: "all" }}>
         {command}
       </code>
-      <button onClick={() => navigator.clipboard.writeText(command).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button>
+      <button
+        onClick={() =>
+          navigator.clipboard.writeText(command).then(() => setCopied(true))
+        }
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
     </div>
   );
 };
@@ -74,10 +98,16 @@ const Runs = ({
       {runs.length === 0 && <p className={ui.subtle}>No run yet.</p>}
       {runs.map((run) => (
         <div key={run.id} className={ui.stack}>
-          <div className={ui.spread} style={{ cursor: "pointer" }} onClick={() => setOpen(shown === run.id ? "" : run.id)}>
+          <div
+            className={ui.spread}
+            style={{ cursor: "pointer" }}
+            onClick={() => setOpen(shown === run.id ? "" : run.id)}
+          >
             <span>
               <strong>{run.trigger}</strong>
-              {run.feedback && <span className={ui.subtle}> · “{run.feedback}”</span>}
+              {run.feedback && (
+                <span className={ui.subtle}> · “{run.feedback}”</span>
+              )}
             </span>
             <span className={ui.subtle}>
               {run.status.toLowerCase()} · {timeAgo(run.startedAt)}
@@ -85,13 +115,22 @@ const Runs = ({
             </span>
           </div>
           {shown === run.id && (
-            <div className={ui.stack} style={{ maxHeight: 400, overflowY: "auto" }}>
+            <div
+              className={ui.stack}
+              style={{ maxHeight: 400, overflowY: "auto" }}
+            >
               {run.sessionId &&
                 (checkoutPath ? (
-                  <CopyCommand command={`cd ${checkoutPath} && claude --resume ${run.sessionId}`} />
+                  <CopyCommand
+                    command={`cd ${checkoutPath} && claude --resume ${run.sessionId}`}
+                  />
                 ) : (
-                  <div className={`${ui.mono} ${ui.subtle}`} style={{ fontSize: 12 }}>
-                    Session <span style={{ userSelect: "all" }}>{run.sessionId}</span>
+                  <div
+                    className={`${ui.mono} ${ui.subtle}`}
+                    style={{ fontSize: 12 }}
+                  >
+                    Session{" "}
+                    <span style={{ userSelect: "all" }}>{run.sessionId}</span>
                   </div>
                 ))}
               {run.events.map((event) =>
@@ -100,12 +139,18 @@ const Runs = ({
                 ) : (
                   <div
                     key={event.id}
-                    className={event.type === "tool" ? `${ui.mono} ${ui.subtle}` : event.type === "error" ? ui.error : ui.prose}
+                    className={
+                      event.type === "tool"
+                        ? `${ui.mono} ${ui.subtle}`
+                        : event.type === "error"
+                          ? ui.error
+                          : ui.prose
+                    }
                     style={{ fontSize: event.type === "tool" ? 12 : 14 }}
                   >
                     {event.type === "tool" ? `→ ${event.text}` : event.text}
                   </div>
-                )
+                ),
               )}
             </div>
           )}
@@ -115,9 +160,48 @@ const Runs = ({
   );
 };
 
+const PullComments = ({
+  comments,
+}: {
+  comments: Array<{
+    author: string;
+    body: string;
+    url: string;
+    createdAt: Date;
+  }>;
+}) => (
+  <div className={css.comments}>
+    {comments.map((comment) => (
+      <div key={comment.url} className={css.comment}>
+        <a
+          href={comment.url}
+          target="_blank"
+          rel="noreferrer"
+          className={ui.subtle}
+        >
+          <span className={ui.row}>
+            <Avatar login={comment.author} size={16} /> @{comment.author} ·{" "}
+            {timeAgo(comment.createdAt)}
+          </span>
+        </a>
+        <Markdown>{comment.body}</Markdown>
+      </div>
+    ))}
+  </div>
+);
+
 /** The PR's own changes. Fetched once (big PRs are heavy), not on every refresh. */
-const PullRequestDiff = ({ id, comments }: { id: string; comments: Array<{ path: string; line: number; body: string }> }) => {
-  const [loading, error, item] = useWorkItemQuery([{ pullDiff: ["path", "status", "patch"] }], { id });
+const PullRequestDiff = ({
+  id,
+  comments,
+}: {
+  id: string;
+  comments: Array<{ path: string; line: number; body: string }>;
+}) => {
+  const [loading, error, item] = useWorkItemQuery(
+    [{ pullDiff: ["path", "status", "patch"] }],
+    { id },
+  );
   return (
     <section className={ui.card}>
       <h2>Changes in this PR</h2>
@@ -135,48 +219,76 @@ const PullRequestDiff = ({ id, comments }: { id: string; comments: Array<{ path:
 export const Item = ({ id }: { id: string }) => {
   const [, error, item, refetch] = useWorkItemQuery(
     [
-    "id",
-    "kind",
-    "status",
-    "title",
-    "url",
-    "number",
-    "identifier",
-    "branch",
-    "canMerge",
-    "reviewDecision",
-    "myReview",
-    "author",
-    "reasons",
-    "outdated",
-    "manual",
-    "error",
-    "worktreePath",
-    "checkoutPath",
-    { repository: ["id", "owner", "name"] },
-    {
-      proposal: [
-        "summary",
-        "commitMessage",
-        { replies: ["threadId", "context", "body", "resolve"] },
-        "reviewEvent",
-        "reviewBody",
-        { reviewComments: ["path", "line", "body"] },
-        "prTitle",
-        "prBody",
-      ],
-    },
-    { diff: ["path", "status", "patch"] },
-    { runs: ["id", "status", "trigger", "feedback", "sessionId", "costUsd", "error", "startedAt", "finishedAt", { events: ["id", "at", "type", "text"] }] },
-  ],
-    { id }, { fetchPolicy: "cache-and-network" });
+      "id",
+      "kind",
+      "status",
+      "title",
+      "url",
+      "number",
+      "identifier",
+      "branch",
+      "canMerge",
+      "reviewDecision",
+      "myReview",
+      "author",
+      "reasons",
+      "outdated",
+      "manual",
+      "error",
+      "worktreePath",
+      "checkoutPath",
+      { repository: ["id", "owner", "name"] },
+      {
+        proposal: [
+          "summary",
+          "commitMessage",
+          { replies: ["threadId", "context", "body", "resolve"] },
+          "reviewEvent",
+          "reviewBody",
+          { reviewComments: ["path", "line", "body"] },
+          "prTitle",
+          "prBody",
+        ],
+      },
+      {
+        threads: [
+          "id",
+          "path",
+          "line",
+          "isResolved",
+          { comments: ["author", "body", "url", "createdAt"] },
+        ],
+      },
+      { newComments: ["author", "body", "url", "createdAt"] },
+      { diff: ["path", "status", "patch"] },
+      {
+        runs: [
+          "id",
+          "status",
+          "trigger",
+          "feedback",
+          "sessionId",
+          "costUsd",
+          "error",
+          "startedAt",
+          "finishedAt",
+          { events: ["id", "at", "type", "text"] },
+        ],
+      },
+    ],
+    { id },
+    { fetchPolicy: "cache-and-network" },
+  );
   usePoll(refetch, 3000);
 
   const after = [() => refetch()];
   const [runItem, starting, runError] = useRunItemMutation(["id"], after);
   const [cancelRun] = useCancelRunMutation(["id"], after);
   const [dismiss, dismissing] = useDismissMutation(["id"], after);
-  const [approvePull, approvingPull, approvePullError] = useApprovePullMutation(["id"], after);
+  const [approvePull, approvingPull, approvePullError] = useApprovePullMutation(
+    ["id"],
+    after,
+  );
   const [, navigate] = useLocation();
   const [removeItem, removing] = useRemoveItemMutation(["id"], after);
   const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
@@ -204,7 +316,7 @@ export const Item = ({ id }: { id: string }) => {
             prTitle: proposal.prTitle ?? "",
             prBody: proposal.prBody ?? "",
           }
-        : null
+        : null,
     );
     // Only reset when the server's proposal changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -225,8 +337,12 @@ export const Item = ({ id }: { id: string }) => {
       proposal: {
         ...draft,
         commitMessage: draft.commitMessage || undefined,
-        replies: draft.replies.map((r) => ({ ...r, threadId: r.threadId ?? undefined })),
-        reviewEvent: item.kind === "REVIEW_REQUEST" ? draft.reviewEvent : undefined,
+        replies: draft.replies.map((r) => ({
+          ...r,
+          threadId: r.threadId ?? undefined,
+        })),
+        reviewEvent:
+          item.kind === "REVIEW_REQUEST" ? draft.reviewEvent : undefined,
         reviewBody: draft.reviewBody || undefined,
         prTitle: draft.prTitle || undefined,
         prBody: draft.prBody || undefined,
@@ -241,9 +357,59 @@ export const Item = ({ id }: { id: string }) => {
   };
 
   const ready = item.status === "READY";
-  const busy = item.status === "RUNNING" || item.status === "QUEUED" || item.status === "APPLYING";
+  const busy =
+    item.status === "RUNNING" ||
+    item.status === "QUEUED" ||
+    item.status === "APPLYING";
   const canEdit = ready && !approving;
   const runs = item.runs;
+  const otherReplies = (draft?.replies ?? []).flatMap((reply, index) =>
+    item.threads.some((thread) => thread.id === reply.threadId) ? [] : [index],
+  );
+
+  const replyEditor = (replies: Draft["replies"], index: number) => (
+    <>
+      <textarea
+        className={ui.textarea}
+        value={replies[index].body}
+        disabled={!canEdit}
+        onChange={(e) =>
+          edit({
+            replies: replies.map((r, i) =>
+              i === index ? { ...r, body: e.target.value } : r,
+            ),
+          })
+        }
+      />
+      <div className={ui.row}>
+        {replies[index].threadId && (
+          <label className={ui.row} style={{ fontSize: 14 }}>
+            <input
+              type="checkbox"
+              checked={replies[index].resolve}
+              disabled={!canEdit}
+              onChange={(e) =>
+                edit({
+                  replies: replies.map((r, i) =>
+                    i === index ? { ...r, resolve: e.target.checked } : r,
+                  ),
+                })
+              }
+            />
+            Resolve thread
+          </label>
+        )}
+        <button
+          disabled={!canEdit}
+          onClick={() =>
+            edit({ replies: replies.filter((_, i) => i !== index) })
+          }
+        >
+          Don't post
+        </button>
+      </div>
+    </>
+  );
 
   return (
     <div className={ui.page}>
@@ -264,7 +430,8 @@ export const Item = ({ id }: { id: string }) => {
               <a href={item.url} target="_blank" rel="noreferrer">
                 {item.repository.owner}/{item.repository.name}
                 {item.number ? ` #${item.number}` : ""}
-                {item.identifier ? ` ${item.identifier}` : ""} <ExternalLink size={12} />
+                {item.identifier ? ` ${item.identifier}` : ""}{" "}
+                <ExternalLink size={12} />
               </a>
               {item.author && (
                 <>
@@ -272,8 +439,18 @@ export const Item = ({ id }: { id: string }) => {
                   · <Avatar login={item.author} size={16} /> @{item.author}
                 </>
               )}
-              {item.branch && <> · <span className={ui.mono}>{item.branch}</span></>}
-              {item.canMerge && <> · <strong>ready to merge</strong></>}
+              {item.branch && (
+                <>
+                  {" "}
+                  · <span className={ui.mono}>{item.branch}</span>
+                </>
+              )}
+              {item.canMerge && (
+                <>
+                  {" "}
+                  · <strong>ready to merge</strong>
+                </>
+              )}
               {item.manual && <> · added by hand</>}
             </div>
           </div>
@@ -285,11 +462,18 @@ export const Item = ({ id }: { id: string }) => {
               <span className={ui.row}>
                 <BellDot size={16} />
                 <span>
-                  <strong>New activity on {item.kind === "TRIAGE_ISSUE" ? "Linear" : "GitHub"}</strong> since you started on this
-                  proposal, so Claude didn't re-run. Running again discards your edits.
+                  <strong>
+                    New activity on{" "}
+                    {item.kind === "TRIAGE_ISSUE" ? "Linear" : "GitHub"}
+                  </strong>{" "}
+                  since you started on this proposal, so Claude didn't re-run.
+                  Running again discards your edits.
                 </span>
               </span>
-              <button onClick={() => runItem({ id }).catch(() => undefined)} disabled={starting}>
+              <button
+                onClick={() => runItem({ id }).catch(() => undefined)}
+                disabled={starting}
+              >
                 <span className={ui.row}>
                   <Play size={14} /> Run again
                 </span>
@@ -297,16 +481,26 @@ export const Item = ({ id }: { id: string }) => {
             </div>
           </div>
         )}
-        {item.reasons.length > 0 && <div className={ui.subtle}>{item.reasons.join(" · ")}</div>}
-        {item.status === "READY" && <div className={ui.subtle}>{outcome(item)}</div>}
+        {item.reasons.length > 0 && (
+          <div className={ui.subtle}>{item.reasons.join(" · ")}</div>
+        )}
+        {item.status === "READY" && (
+          <div className={ui.subtle}>{outcome(item)}</div>
+        )}
         {item.error && <p className={ui.error}>{item.error}</p>}
         {runError && <p className={ui.error}>{runError.message}</p>}
         {approveError && <p className={ui.error}>{approveError.message}</p>}
-        {approvePullError && <p className={ui.error}>{approvePullError.message}</p>}
+        {approvePullError && (
+          <p className={ui.error}>{approvePullError.message}</p>
+        )}
 
         <div className={ui.row}>
           {ready && (
-            <button className={ui.primary} onClick={doApprove} disabled={approving || saving}>
+            <button
+              className={ui.primary}
+              onClick={doApprove}
+              disabled={approving || saving}
+            >
               <span className={ui.row}>
                 <Check size={14} />
                 {approving
@@ -333,32 +527,48 @@ export const Item = ({ id }: { id: string }) => {
               </button>
             )
           ) : (
-            <button onClick={() => runItem({ id }).catch(() => undefined)} disabled={starting}>
+            <button
+              onClick={() => runItem({ id }).catch(() => undefined)}
+              disabled={starting}
+            >
               <span className={ui.row}>
-                <Play size={14} /> {runs.length ? "Run again from scratch" : "Run Claude"}
+                <Play size={14} />{" "}
+                {runs.length ? "Run again from scratch" : "Run Claude"}
               </span>
             </button>
           )}
-          {item.kind === "REVIEW_REQUEST" && !busy && item.status !== "DONE" && item.status !== "CLOSED" && (
-            <button onClick={() =>
-                approvePull({ id })
-                  .then(() => navigate("/"))
-                  .catch(() => undefined)
-              } disabled={approvingPull}>
-              <span className={ui.row}>
-                <ThumbsUp size={14} /> Approve on GitHub, no comment
-              </span>
-            </button>
-          )}
+          {item.kind === "REVIEW_REQUEST" &&
+            !busy &&
+            item.status !== "DONE" &&
+            item.status !== "CLOSED" && (
+              <button
+                onClick={() =>
+                  approvePull({ id })
+                    .then(() => navigate("/"))
+                    .catch(() => undefined)
+                }
+                disabled={approvingPull}
+              >
+                <span className={ui.row}>
+                  <ThumbsUp size={14} /> Approve on GitHub, no comment
+                </span>
+              </button>
+            )}
           {(ready || item.status === "FAILED") && (
-            <button onClick={() => dismiss({ id }).catch(() => undefined)} disabled={dismissing}>
+            <button
+              onClick={() => dismiss({ id }).catch(() => undefined)}
+              disabled={dismissing}
+            >
               <span className={ui.row}>
                 <Trash2 size={14} /> Dismiss
               </span>
             </button>
           )}
           {item.manual && item.status !== "CLOSED" && !busy && (
-            <button onClick={() => removeItem({ id }).catch(() => undefined)} disabled={removing}>
+            <button
+              onClick={() => removeItem({ id }).catch(() => undefined)}
+              disabled={removing}
+            >
               <span className={ui.row}>
                 <EyeOff size={14} /> Stop tracking
               </span>
@@ -373,26 +583,38 @@ export const Item = ({ id }: { id: string }) => {
         {addingGuideline && (
           <div className={ui.stack}>
             <p className={ui.subtle}>
-              Applies to future runs. Scoped to {item.repository.owner}/{item.repository.name} and this kind of work; widen it if
-              it's a general rule.
+              Applies to future runs. Scoped to {item.repository.owner}/
+              {item.repository.name} and this kind of work; widen it if it's a
+              general rule.
             </p>
             <GuidelineEditor
-              initial={{ title: "", body: "", kind: item.kind, repositoryId: item.repository.id, enabled: true }}
+              initial={{
+                title: "",
+                body: "",
+                kind: item.kind,
+                repositoryId: item.repository.id,
+                enabled: true,
+              }}
               onDone={() => setAddingGuideline(false)}
             />
           </div>
         )}
         {item.worktreePath && item.diff.length > 0 && (
           <p className={ui.subtle}>
-            Worktree: <span className={ui.mono}>{item.worktreePath}</span> (under the project's <code>data/</code> folder; open it in
-            your editor to tweak the changes before approving)
+            Worktree: <span className={ui.mono}>{item.worktreePath}</span>{" "}
+            (under the project's <code>data/</code> folder; open it in your
+            editor to tweak the changes before approving)
           </p>
         )}
       </section>
 
       {draft && !ready && (
         <section className={ui.card}>
-          <h2>{item.status === "WATCHING" ? "Claude checked: nothing to do" : "Claude's last summary"}</h2>
+          <h2>
+            {item.status === "WATCHING"
+              ? "Claude checked: nothing to do"
+              : "Claude's last summary"}
+          </h2>
           <Markdown>{draft.summary}</Markdown>
         </section>
       )}
@@ -419,7 +641,11 @@ export const Item = ({ id }: { id: string }) => {
             <>
               <label className={ui.field}>
                 Pull request title
-                <input value={draft.prTitle} disabled={!canEdit} onChange={(e) => edit({ prTitle: e.target.value })} />
+                <input
+                  value={draft.prTitle}
+                  disabled={!canEdit}
+                  onChange={(e) => edit({ prTitle: e.target.value })}
+                />
               </label>
               <label className={ui.field}>
                 Pull request description
@@ -435,43 +661,58 @@ export const Item = ({ id }: { id: string }) => {
           )}
 
           {item.kind === "AUTHORED_PR" && (
-            <div className={ui.stack}>
-              <h3 style={{ fontSize: 15 }}>Replies ({draft.replies.length})</h3>
-              {draft.replies.length === 0 && <p className={ui.subtle}>No replies.</p>}
-              {draft.replies.map((reply, index) => (
-                <div key={index} className={`${ui.stack} ${ui.quote}`}>
-                  <div className={ui.subtle}>{reply.threadId ? "Review thread" : "PR conversation"}: “{reply.context}”</div>
-                  <textarea
-                    className={ui.textarea}
-                    value={reply.body}
-                    disabled={!canEdit}
-                    onChange={(e) =>
-                      edit({ replies: draft.replies.map((r, i) => (i === index ? { ...r, body: e.target.value } : r)) })
-                    }
-                  />
-                  <div className={ui.row}>
-                    {reply.threadId && (
-                      <label className={ui.row} style={{ fontSize: 14 }}>
-                        <input
-                          type="checkbox"
-                          checked={reply.resolve}
-                          disabled={!canEdit}
-                          onChange={(e) =>
-                            edit({ replies: draft.replies.map((r, i) => (i === index ? { ...r, resolve: e.target.checked } : r)) })
-                          }
-                        />
-                        Resolve thread
-                      </label>
-                    )}
-                    <button
-                      disabled={!canEdit}
-                      onClick={() => edit({ replies: draft.replies.filter((_, i) => i !== index) })}
+            <div className={css.section}>
+              <h3 style={{ fontSize: 15 }}>Comments and replies</h3>
+              {item.threads.length === 0 &&
+                item.newComments.length === 0 &&
+                otherReplies.length === 0 && (
+                  <p className={ui.subtle}>No replies.</p>
+                )}
+              {item.threads.map((thread) => {
+                const index = draft.replies.findIndex(
+                  (r) => r.threadId === thread.id,
+                );
+                return (
+                  <div key={thread.id} className={css.thread}>
+                    <div
+                      className={`${css.threadHeader} ${ui.mono} ${ui.subtle}`}
                     >
-                      Don't post
-                    </button>
+                      {thread.path}
+                      {thread.line ? `:${thread.line}` : ""}
+                      {thread.isResolved ? " (resolved)" : ""}
+                    </div>
+                    <PullComments comments={thread.comments} />
+                    <div className={css.reply}>
+                      {index === -1 ? (
+                        <span className={ui.subtle}>No reply</span>
+                      ) : (
+                        <>
+                          <span className={ui.subtle}>Your reply</span>
+                          {replyEditor(draft.replies, index)}
+                        </>
+                      )}
+                    </div>
                   </div>
+                );
+              })}
+              {(item.newComments.length > 0 || otherReplies.length > 0) && (
+                <div className={css.thread}>
+                  <div className={`${css.threadHeader} ${ui.subtle}`}>
+                    PR conversation
+                  </div>
+                  {item.newComments.length > 0 && (
+                    <PullComments comments={item.newComments} />
+                  )}
+                  {otherReplies.map((index) => (
+                    <div key={index} className={css.reply}>
+                      <span className={ui.subtle}>
+                        Your reply to “{draft.replies[index].context}”
+                      </span>
+                      {replyEditor(draft.replies, index)}
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
 
@@ -482,7 +723,9 @@ export const Item = ({ id }: { id: string }) => {
                 <select
                   value={draft.reviewEvent}
                   disabled={!canEdit}
-                  onChange={(e) => edit({ reviewEvent: e.target.value as ReviewEvent })}
+                  onChange={(e) =>
+                    edit({ reviewEvent: e.target.value as ReviewEvent })
+                  }
                 >
                   <option value="COMMENT">Comment</option>
                   <option value="APPROVE">Approve</option>
@@ -498,7 +741,9 @@ export const Item = ({ id }: { id: string }) => {
                   onChange={(e) => edit({ reviewBody: e.target.value })}
                 />
               </label>
-              <h3 style={{ fontSize: 15 }}>Inline comments ({draft.reviewComments.length})</h3>
+              <h3 style={{ fontSize: 15 }}>
+                Inline comments ({draft.reviewComments.length})
+              </h3>
               {draft.reviewComments.map((comment, index) => (
                 <div key={index} className={`${ui.stack} ${ui.quote}`}>
                   <div className={`${ui.mono} ${ui.subtle}`}>
@@ -510,14 +755,22 @@ export const Item = ({ id }: { id: string }) => {
                     disabled={!canEdit}
                     onChange={(e) =>
                       edit({
-                        reviewComments: draft.reviewComments.map((c, i) => (i === index ? { ...c, body: e.target.value } : c)),
+                        reviewComments: draft.reviewComments.map((c, i) =>
+                          i === index ? { ...c, body: e.target.value } : c,
+                        ),
                       })
                     }
                   />
                   <div>
                     <button
                       disabled={!canEdit}
-                      onClick={() => edit({ reviewComments: draft.reviewComments.filter((_, i) => i !== index) })}
+                      onClick={() =>
+                        edit({
+                          reviewComments: draft.reviewComments.filter(
+                            (_, i) => i !== index,
+                          ),
+                        })
+                      }
                     >
                       Remove
                     </button>
@@ -543,7 +796,10 @@ export const Item = ({ id }: { id: string }) => {
                     if (feedbackAsGuideline) {
                       const firstLine = feedback.trim().split("\n")[0];
                       await saveGuideline({
-                        title: firstLine.length > 60 ? `${firstLine.slice(0, 57)}…` : firstLine,
+                        title:
+                          firstLine.length > 60
+                            ? `${firstLine.slice(0, 57)}…`
+                            : firstLine,
                         body: feedback.trim(),
                         repositoryId: item.repository.id,
                         enabled: true,
@@ -561,8 +817,13 @@ export const Item = ({ id }: { id: string }) => {
                   Revise
                 </button>
                 <label className={ui.row} style={{ fontSize: 14 }}>
-                  <input type="checkbox" checked={feedbackAsGuideline} onChange={(e) => setFeedbackAsGuideline(e.target.checked)} />
-                  Also save as a guideline for {item.repository.owner}/{item.repository.name}
+                  <input
+                    type="checkbox"
+                    checked={feedbackAsGuideline}
+                    onChange={(e) => setFeedbackAsGuideline(e.target.checked)}
+                  />
+                  Also save as a guideline for {item.repository.owner}/
+                  {item.repository.name}
                 </label>
               </div>
             </div>
@@ -581,7 +842,11 @@ export const Item = ({ id }: { id: string }) => {
 
       {item.kind === "REVIEW_REQUEST" && (
         // Remounted after each run, which may have reviewed a newer head
-        <PullRequestDiff key={runs[0]?.id ?? "none"} id={id} comments={draft?.reviewComments ?? []} />
+        <PullRequestDiff
+          key={runs[0]?.id ?? "none"}
+          id={id}
+          comments={draft?.reviewComments ?? []}
+        />
       )}
 
       <Runs runs={runs} checkoutPath={item.checkoutPath} />
