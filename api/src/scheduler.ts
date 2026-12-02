@@ -23,18 +23,30 @@ const tick = async () => {
 
     for (const item of items) {
       const previous = await db.run.findFirst({
-        where: { workItemId: item.id, status: "SUCCEEDED", sessionId: { not: null } },
+        where: {
+          workItemId: item.id,
+          status: "SUCCEEDED",
+          sessionId: { not: null },
+        },
         orderBy: { startedAt: "desc" },
       });
       const run = await db.run.create({
         data: {
           workItemId: item.id,
-          trigger: item.feedback ? "Revision requested" : item.reasons.join(", ") || "Manual run",
+          trigger: item.feedback
+            ? "Revision requested"
+            : item.reasons.join(", ") || "Manual run",
           feedback: item.feedback,
         },
       });
-      await db.workItem.update({ where: { id: item.id }, data: { status: "RUNNING", feedback: null } });
-      void runClaude(item, run, previous?.sessionId ?? null).finally(wakeScheduler);
+      // The feedback is cleared when the run ends, so a run interrupted by a restart is queued again with it
+      await db.workItem.update({
+        where: { id: item.id },
+        data: { status: "RUNNING" },
+      });
+      void runClaude(item, run, previous?.sessionId ?? null).finally(
+        wakeScheduler,
+      );
     }
   } catch (error) {
     console.error("Scheduler:", error);
@@ -51,10 +63,20 @@ export const startScheduler = async () => {
   // Runs don't survive a restart
   await db.run.updateMany({
     where: { status: "RUNNING" },
-    data: { status: "FAILED", error: "Interrupted by a restart", finishedAt: new Date() },
+    data: {
+      status: "FAILED",
+      error: "Interrupted by a restart",
+      finishedAt: new Date(),
+    },
   });
-  await db.workItem.updateMany({ where: { status: "RUNNING" }, data: { status: "QUEUED" } });
-  await db.workItem.updateMany({ where: { status: "APPLYING" }, data: { status: "FAILED", error: "Interrupted while applying" } });
+  await db.workItem.updateMany({
+    where: { status: "RUNNING" },
+    data: { status: "QUEUED" },
+  });
+  await db.workItem.updateMany({
+    where: { status: "APPLYING" },
+    data: { status: "FAILED", error: "Interrupted while applying" },
+  });
 
   if (timer) clearInterval(timer);
   timer = setInterval(tick, 5000);

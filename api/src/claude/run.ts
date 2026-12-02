@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -156,7 +157,10 @@ export const runClaude = async (
     const login = (await getSetting(SETTINGS.githubLogin)) ?? "me";
 
     let prompt: string;
-    const revising = Boolean(run.feedback && previousSessionId);
+    // Dismissing deletes the worktree but keeps the session: start over, with the feedback as instructions
+    const revising = Boolean(
+      run.feedback && previousSessionId && existsSync(worktreeDir(item.id)),
+    );
     if (revising) {
       await log(run.id, "info", "Revising the previous proposal");
       prompt = [
@@ -305,10 +309,12 @@ export const runClaude = async (
     });
     await db.workItem.update({
       where: { id: item.id },
-      data:
-        nothingToDo || stillApproved
+      data: {
+        feedback: null,
+        ...(nothingToDo || stillApproved
           ? { status: "WATCHING", reasons: [], proposal, error: null }
-          : { status: "READY", proposal, error: null },
+          : { status: "READY", proposal, error: null }),
+      },
     });
   } catch (error) {
     const cancelled = abort.signal.aborted;
@@ -328,9 +334,12 @@ export const runClaude = async (
     });
     await db.workItem.update({
       where: { id: item.id },
-      data: cancelled
-        ? { status: "DISMISSED" }
-        : { status: "FAILED", error: message },
+      data: {
+        feedback: null,
+        ...(cancelled
+          ? { status: "DISMISSED" }
+          : { status: "FAILED", error: message }),
+      },
     });
   } finally {
     running.delete(item.id);
