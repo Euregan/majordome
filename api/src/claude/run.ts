@@ -3,18 +3,48 @@ import path from "node:path";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { db } from "../database";
 import type { Repository, Run, WorkItem } from "../generated/prisma";
-import { git, localCheckout, prepareWorktree, worktreeDiff, worktreeHash, type WorktreeSpec } from "../git";
+import {
+  git,
+  localCheckout,
+  prepareWorktree,
+  worktreeDiff,
+  worktreeHash,
+  type WorktreeSpec,
+} from "../git";
 import { DATA_DIR, contextDir, worktreeDir } from "../paths";
+import { lastReview, type PullSnapshot } from "../github/pulls";
 import { toProposal } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
-import { BASE_RULES, buildTask, guidelinesFor, OUTPUT_SCHEMAS } from "./prompts";
+import {
+  BASE_RULES,
+  buildTask,
+  guidelinesFor,
+  OUTPUT_SCHEMAS,
+} from "./prompts";
 
 type ItemWithRepo = WorkItem & { repository: Repository };
 
 // Git operations that would commit, stage or move the branch: Majordome does those on approval
-const GIT_DENYLIST = ["commit", "add", "push", "stash", "reset", "checkout", "switch", "merge", "rebase", "cherry-pick", "revert", "restore --staged", "rm", "mv", "tag", "worktree", "remote", "config"].map(
-  (command) => `Bash(git ${command}:*)`
-);
+const GIT_DENYLIST = [
+  "commit",
+  "add",
+  "push",
+  "stash",
+  "reset",
+  "checkout",
+  "switch",
+  "merge",
+  "rebase",
+  "cherry-pick",
+  "revert",
+  "restore --staged",
+  "rm",
+  "mv",
+  "tag",
+  "worktree",
+  "remote",
+  "config",
+].map((command) => `Bash(git ${command}:*)`);
 
 const running = new Map<string, AbortController>();
 
@@ -22,42 +52,85 @@ export const isRunning = (itemId: string) => running.has(itemId);
 export const runningCount = () => running.size;
 export const cancel = (itemId: string) => running.get(itemId)?.abort();
 
-export const claudeConfigured = () => Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY);
+export const claudeConfigured = () =>
+  Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY);
 
 /**
  * Claude gets a minimal environment: no database URL, no GitHub or Linear
  * token. HOME is kept under data/ so sessions survive restarts (for revisions).
  */
 const claudeEnv = () => {
-  const env: Record<string, string> = { HOME: path.join(DATA_DIR, "claude-home"), CI: "1" };
-  for (const key of ["PATH", "LANG", "TERM", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "COREPACK_ENABLE_DOWNLOAD_PROMPT", "IS_SANDBOX"]) {
+  const env: Record<string, string> = {
+    HOME: path.join(DATA_DIR, "claude-home"),
+    CI: "1",
+  };
+  for (const key of [
+    "PATH",
+    "LANG",
+    "TERM",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "COREPACK_ENABLE_DOWNLOAD_PROMPT",
+    "IS_SANDBOX",
+  ]) {
     if (process.env[key]) env[key] = process.env[key]!;
   }
   return env;
 };
 
 const log = (runId: string, type: string, text: string) =>
-  db.runEvent.create({ data: { runId, type, text: text.length > 8000 ? `${text.slice(0, 8000)}…` : text } }).catch(console.error);
+  db.runEvent
+    .create({
+      data: {
+        runId,
+        type,
+        text: text.length > 8000 ? `${text.slice(0, 8000)}…` : text,
+      },
+    })
+    .catch(console.error);
 
 const toolSummary = (name: string, input: Record<string, unknown>) => {
-  const detail = input.command ?? input.file_path ?? input.pattern ?? input.path ?? input.url ?? input.description;
+  const detail =
+    input.command ??
+    input.file_path ??
+    input.pattern ??
+    input.path ??
+    input.url ??
+    input.description;
   return detail ? `${name}: ${String(detail)}` : name;
 };
 
 const record = async (runId: string, message: SDKMessage) => {
   if (message.type === "assistant" && message.parent_tool_use_id === null) {
     for (const block of message.message.content) {
-      if (block.type === "text" && block.text.trim()) await log(runId, "text", block.text);
-      if (block.type === "tool_use") await log(runId, "tool", toolSummary(block.name, block.input as Record<string, unknown>));
+      if (block.type === "text" && block.text.trim())
+        await log(runId, "text", block.text);
+      if (block.type === "tool_use")
+        await log(
+          runId,
+          "tool",
+          toolSummary(block.name, block.input as Record<string, unknown>),
+        );
     }
   }
 };
 
 const worktreeSpec = (item: ItemWithRepo): WorktreeSpec => {
-  if (item.kind === "REVIEW_REQUEST") return { kind: "pull", number: Number(item.externalId) };
-  if (item.kind === "TRIAGE_ISSUE") return { kind: "new-branch", branch: item.branch!, from: item.repository.defaultBranch };
+  if (item.kind === "REVIEW_REQUEST")
+    return { kind: "pull", number: Number(item.externalId) };
+  if (item.kind === "TRIAGE_ISSUE")
+    return {
+      kind: "new-branch",
+      branch: item.branch!,
+      from: item.repository.defaultBranch,
+    };
   const snapshot = item.snapshot as { mergeable?: string };
-  return { kind: "branch", branch: item.branch!, mergeBase: snapshot.mergeable === "CONFLICTING" ? item.baseBranch! : undefined };
+  return {
+    kind: "branch",
+    branch: item.branch!,
+    mergeBase:
+      snapshot.mergeable === "CONFLICTING" ? item.baseBranch! : undefined,
+  };
 };
 
 /**
@@ -65,14 +138,21 @@ const worktreeSpec = (item: ItemWithRepo): WorktreeSpec => {
  * resumes the previous session on the same worktree; any other run starts
  * from a clean checkout.
  */
-export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId: string | null) => {
+export const runClaude = async (
+  item: ItemWithRepo,
+  run: Run,
+  previousSessionId: string | null,
+) => {
   const abort = new AbortController();
   running.set(item.id, abort);
 
   try {
     const token = await getSetting(SETTINGS.githubToken);
     if (!token) throw new Error("GitHub is not connected");
-    if (!claudeConfigured()) throw new Error("Set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY for the api container");
+    if (!claudeConfigured())
+      throw new Error(
+        "Set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY for the api container",
+      );
     const login = (await getSetting(SETTINGS.githubLogin)) ?? "me";
 
     let prompt: string;
@@ -87,9 +167,15 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
       ].join("\n");
     } else {
       await log(run.id, "info", "Preparing the worktree");
-      const worktree = await prepareWorktree(item.id, item.repository, worktreeSpec(item), { token });
+      const worktree = await prepareWorktree(
+        item.id,
+        item.repository,
+        worktreeSpec(item),
+        { token },
+      );
       prompt = await buildTask(item, login, token, worktree.conflicts);
-      if (run.feedback) prompt += `\n\nThe user added these instructions:\n${run.feedback}`;
+      if (run.feedback)
+        prompt += `\n\nThe user added these instructions:\n${run.feedback}`;
     }
 
     const cwd = worktreeDir(item.id);
@@ -116,7 +202,9 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
       prompt,
       options: {
         cwd: checkout ?? cwd,
-        additionalDirectories: checkout ? [cwd, contextDir(item.id)] : [contextDir(item.id)],
+        additionalDirectories: checkout
+          ? [cwd, contextDir(item.id)]
+          : [contextDir(item.id)],
         abortController: abort,
         env: claudeEnv(),
         model: model || undefined,
@@ -127,12 +215,21 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
         disallowedTools: [
           ...GIT_DENYLIST,
           "Bash(gh:*)",
-          ...(item.kind === "REVIEW_REQUEST" ? ["Edit", "Write", "NotebookEdit"] : []),
+          ...(item.kind === "REVIEW_REQUEST"
+            ? ["Edit", "Write", "NotebookEdit"]
+            : []),
         ],
         // The repository's CLAUDE.md and .claude/settings.json, but not this machine's user settings
         settingSources: ["project"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: [BASE_RULES, guidelines].filter(Boolean).join("\n\n") },
-        outputFormat: { type: "json_schema", schema: OUTPUT_SCHEMAS[item.kind] },
+        systemPrompt: {
+          type: "preset",
+          preset: "claude_code",
+          append: [BASE_RULES, guidelines].filter(Boolean).join("\n\n"),
+        },
+        outputFormat: {
+          type: "json_schema",
+          schema: OUTPUT_SCHEMAS[item.kind],
+        },
         stderr: (data) => console.error(`[claude ${item.id}]`, data.trimEnd()),
       },
     })) {
@@ -142,49 +239,98 @@ export const runClaude = async (item: ItemWithRepo, run: Run, previousSessionId:
       }
       await record(run.id, message);
       if (message.type === "result") {
-        await db.run.update({ where: { id: run.id }, data: { costUsd: message.total_cost_usd } });
-        if (message.subtype === "success" && !message.is_error) output = message.structured_output ?? null;
-        else failure = `Claude stopped: ${message.subtype}${"result" in message ? ` ${message.result}` : ""}`;
+        await db.run.update({
+          where: { id: run.id },
+          data: { costUsd: message.total_cost_usd },
+        });
+        if (message.subtype === "success" && !message.is_error)
+          output = message.structured_output ?? null;
+        else
+          failure = `Claude stopped: ${message.subtype}${"result" in message ? ` ${message.result}` : ""}`;
       }
     }
 
     if (!output) throw new Error(failure ?? "Claude returned no proposal");
 
     // Belt and braces: undo any commit and unstage, so the user sees every change in the diff
-    const merging = (await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { allowFailure: true })) !== null;
+    const merging =
+      (await git(cwd, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], {
+        allowFailure: true,
+      })) !== null;
     if (!merging) {
       const newHead = (await git(cwd, ["rev-parse", "HEAD"])).trim();
-      if (newHead !== head) await log(run.id, "error", "Claude committed despite the rules; the commit was undone");
+      if (newHead !== head)
+        await log(
+          run.id,
+          "error",
+          "Claude committed despite the rules; the commit was undone",
+        );
       await git(cwd, ["reset", "-q", "--mixed", head]);
     }
 
-    const proposal = { ...toProposal(output), edited: false, worktreeHash: await worktreeHash(item.id) };
+    const proposal = {
+      ...toProposal(output),
+      edited: false,
+      worktreeHash: await worktreeHash(item.id),
+    };
     // Nothing to approve on the user's PR: go back to watching, keeping Claude's notes.
     // A new comment, thread, CI failure or conflict queues a new run.
     const nothingToDo =
       item.kind === "AUTHORED_PR" &&
       proposal.replies.every((r) => !r.body.trim()) &&
       (await worktreeDiff(item.id)).length === 0;
+    // Claude would approve a PR the user already approved: their approval stands, unless a push dismissed it.
+    // The snapshot is read again since the user may have reviewed, or a push dismissed the approval, during the run.
+    const stillApproved =
+      item.kind === "REVIEW_REQUEST" &&
+      proposal.reviewEvent === "APPROVE" &&
+      lastReview(
+        (await db.workItem.findUniqueOrThrow({ where: { id: item.id } }))
+          .snapshot as unknown as PullSnapshot,
+        login,
+      )?.state === "APPROVED";
 
-    await log(run.id, "result", nothingToDo ? "Checked: nothing to do" : "Proposal ready");
-    await db.run.update({ where: { id: run.id }, data: { status: "SUCCEEDED", finishedAt: new Date() } });
+    await log(
+      run.id,
+      "result",
+      nothingToDo
+        ? "Checked: nothing to do"
+        : stillApproved
+          ? "Still approved: kept watching"
+          : "Proposal ready",
+    );
+    await db.run.update({
+      where: { id: run.id },
+      data: { status: "SUCCEEDED", finishedAt: new Date() },
+    });
     await db.workItem.update({
       where: { id: item.id },
-      data: nothingToDo
-        ? { status: "WATCHING", reasons: [], proposal, error: null }
-        : { status: "READY", proposal, error: null },
+      data:
+        nothingToDo || stillApproved
+          ? { status: "WATCHING", reasons: [], proposal, error: null }
+          : { status: "READY", proposal, error: null },
     });
   } catch (error) {
     const cancelled = abort.signal.aborted;
-    const message = cancelled ? "Cancelled" : error instanceof Error ? error.message : String(error);
+    const message = cancelled
+      ? "Cancelled"
+      : error instanceof Error
+        ? error.message
+        : String(error);
     await log(run.id, "error", message);
     await db.run.update({
       where: { id: run.id },
-      data: { status: cancelled ? "CANCELLED" : "FAILED", error: message, finishedAt: new Date() },
+      data: {
+        status: cancelled ? "CANCELLED" : "FAILED",
+        error: message,
+        finishedAt: new Date(),
+      },
     });
     await db.workItem.update({
       where: { id: item.id },
-      data: cancelled ? { status: "DISMISSED" } : { status: "FAILED", error: message },
+      data: cancelled
+        ? { status: "DISMISSED" }
+        : { status: "FAILED", error: message },
     });
   } finally {
     running.delete(item.id);
