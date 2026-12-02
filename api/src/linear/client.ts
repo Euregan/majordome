@@ -169,6 +169,39 @@ export const canceledPullUrls = async (apiKey: string, urls: Array<string>) => {
   );
 };
 
+/** Linear's review page for each PR Linear tracks, keyed by lowercased GitHub URL */
+export const pullReviewUrls = async (
+  apiKey: string | null,
+  pullUrls: Array<string>,
+) => {
+  const wanted = new Set(pullUrls.map((url) => url.toLowerCase()));
+  if (!apiKey || wanted.size === 0) return new Map<string, string>();
+  try {
+    const data = await linear<{
+      pullRequests: { nodes: Array<{ url: string; appUrl: string }> };
+    }>(
+      apiKey,
+      // Missing from Linear's published schema, so it may change without notice: links fall back to GitHub
+      `query($numbers: [Float!]) {
+        pullRequests(first: 250, filter: { number: { in: $numbers } }) { nodes { url appUrl } }
+      }`,
+      {
+        numbers: [
+          ...new Set(pullUrls.map((url) => Number(url.split("/").pop()))),
+        ],
+      },
+    );
+    return new Map(
+      data.pullRequests.nodes
+        .filter((pull) => wanted.has(pull.url.toLowerCase()))
+        .map((pull) => [pull.url.toLowerCase(), pull.appUrl]),
+    );
+  } catch (error) {
+    console.error(error);
+    return new Map<string, string>();
+  }
+};
+
 export const commentOnIssue = (apiKey: string, issueId: string, body: string) =>
   linear(
     apiKey,

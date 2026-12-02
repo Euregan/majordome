@@ -17,6 +17,7 @@ import {
   canceledPullUrls,
   fetchIssue,
   listTriageIssues,
+  pullReviewUrls,
   type IssueSnapshot,
 } from "./linear/client";
 import { proposalStarted, reviewMarks } from "./proposal";
@@ -48,12 +49,13 @@ const pullObservation = (
   repositoryId: string,
   pull: PullSnapshot,
   login: string,
+  reviewUrls: Map<string, string>,
 ): Observation => ({
   kind,
   repositoryId,
   externalId: String(pull.number),
   title: pull.title,
-  url: pull.url,
+  url: reviewUrls.get(pull.url.toLowerCase()) ?? pull.url,
   branch: pull.headRefName,
   baseBranch: pull.baseRefName,
   headSha: pull.headSha,
@@ -353,13 +355,12 @@ const pollGithub = async (repos: Array<Repository>) => {
   const pullUrl = (pull: PullSummary) =>
     `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
   const linearKey = await getSetting(SETTINGS.linearApiKey);
+  const pullUrls = [...authored, ...reviews.map((r) => r.pull)].map(pullUrl);
   // Left unseen, so closeMissing drops them like a closed PR
   const canceled = linearKey
-    ? await canceledPullUrls(
-        linearKey,
-        [...authored, ...reviews.map((r) => r.pull)].map(pullUrl),
-      )
+    ? await canceledPullUrls(linearKey, pullUrls)
     : new Set<string>();
+  const reviewUrls = await pullReviewUrls(linearKey, pullUrls);
   const seen: Array<Seen> = [];
   let queued = false;
 
@@ -371,6 +372,7 @@ const pollGithub = async (repos: Array<Repository>) => {
       repo.id,
       await resolvePull(token, "AUTHORED_PR", repo.id, summary),
       login,
+      reviewUrls,
     );
     seen.push(observation);
     queued = (await observe(observation)) || queued;
@@ -384,6 +386,7 @@ const pollGithub = async (repos: Array<Repository>) => {
       repo.id,
       await resolvePull(token, "REVIEW_REQUEST", repo.id, summary),
       login,
+      reviewUrls,
     );
     seen.push(observation);
     queued =
@@ -487,13 +490,20 @@ const pollManual = async () => {
         await closeItem(item);
         continue;
       }
+      const pull = await resolvePull(
+        token,
+        item.kind,
+        item.repositoryId,
+        summary,
+      );
       queued =
         (await observe(
           pullObservation(
             item.kind,
             item.repositoryId,
-            await resolvePull(token, item.kind, item.repositoryId, summary),
+            pull,
             login,
+            await pullReviewUrls(apiKey, [pull.url]),
           ),
         )) || queued;
     }
@@ -549,6 +559,7 @@ export const addItem = async (
       repository.id,
       pull,
       login,
+      await pullReviewUrls(await getSetting(SETTINGS.linearApiKey), [pull.url]),
     );
     if (await observe({ ...observation, manual: true })) wakeScheduler();
     return findObserved(observation);

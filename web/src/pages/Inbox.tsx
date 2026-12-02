@@ -357,7 +357,7 @@ export const Inbox = () => {
                         rel="noreferrer"
                         onClick={(event) => event.stopPropagation()}
                       >
-                        <GitMerge size={12} /> Merge on GitHub
+                        <GitMerge size={12} /> Merge
                       </a>
                     ) : (
                       <Status item={item} />
