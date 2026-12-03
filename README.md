@@ -9,7 +9,7 @@ A local butler for your pull requests. Majordome watches GitHub and Linear, runs
 | **Your Linear teams' triage queue** | A fix on Linear's branch name for the issue, + PR title and description | Commits, pushes, opens a draft PR, comments the link on the issue |
 | **Anything you add by hand**: any PR (yours, or anyone's to review) or any Linear issue, from the inbox or the MCP server | Same as above, by kind | Same as above; it's tracked until the PR is merged or closed, the issue done, or you stop tracking it |
 
-In the web app you can edit every reply, comment and message before approving, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), or dismiss.
+In the web app you can edit every reply, comment and message before approving, discard hunks of the changes to your PR, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), or dismiss.
 
 **Guidelines** (web app → Guidelines) are appended to Claude Code's system prompt, on top of each repository's own `CLAUDE.md`. Scope each one to all work or one kind (my PRs / reviews / triage), and to all repositories or one.
 

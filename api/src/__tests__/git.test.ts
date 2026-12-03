@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +17,10 @@ const data = mkdtempSync(path.join(tmpdir(), "majordome-"));
 process.env.DATA_DIR = data;
 
 const sh = (cwd: string, ...args: Array<string>) =>
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    cwd,
+    encoding: "utf8",
+  });
 
 describe("worktreeDiff", () => {
   let worktreeDiff: typeof import("../git").worktreeDiff;
@@ -56,11 +68,150 @@ describe("worktreeDiff", () => {
     } catch {
       // Conflict expected
     }
-    writeFileSync(path.join(data, "context", "merge", "conflicts.json"), JSON.stringify(["a.txt"]));
+    writeFileSync(
+      path.join(data, "context", "merge", "conflicts.json"),
+      JSON.stringify(["a.txt"]),
+    );
     writeFileSync(path.join(dir, "a.txt"), "one\nmine and base\n");
     const diff = await worktreeDiff("merge");
     expect(diff.map((d) => d.path)).toEqual(["a.txt"]);
     expect(diff[0].patch).toContain("+mine and base");
+  });
+});
+
+describe("discardHunk", () => {
+  const setup = async (id: string) => {
+    const { discardHunk, worktreeDiff } = await import("../git");
+    const dir = path.join(data, "worktrees", id);
+    mkdirSync(path.join(data, "context", id), { recursive: true });
+    mkdirSync(dir, { recursive: true });
+    const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
+    const write = (name: string, content: string) =>
+      writeFileSync(path.join(dir, name), content);
+    const withLines = (changes: Record<number, string>) =>
+      lines.map((line, index) => changes[index + 1] ?? line).join("\n") + "\n";
+    write("a.txt", withLines({}));
+    sh(dir, "init", "-q", "-b", "main");
+    sh(dir, "add", ".");
+    sh(dir, "commit", "-qm", "init");
+    return {
+      dir,
+      write,
+      withLines,
+      read: (name: string) => readFileSync(path.join(dir, name), "utf8"),
+      diff: () => worktreeDiff(id),
+      hunks: async (name: string) =>
+        (await worktreeDiff(id))
+          .find((file) => file.path === name)!
+          .patch.split(/(?<=\n)(?=@@ )/)
+          .slice(1),
+      discard: (name: string, hunk: string) => discardHunk(id, name, hunk),
+    };
+  };
+
+  it("takes out one hunk and leaves the others, without staging", async () => {
+    const { dir, write, withLines, read, hunks, discard } =
+      await setup("discard-one");
+    write(
+      "a.txt",
+      withLines({ 2: "first\nand more", 15: "second", 28: "third" }),
+    );
+    await discard("a.txt", (await hunks("a.txt"))[1]);
+    expect(read("a.txt")).toBe(
+      withLines({ 2: "first\nand more", 28: "third" }),
+    );
+    expect(sh(dir, "diff", "--cached", "--name-only")).toBe("");
+    for (const hunk of (await hunks("a.txt")).reverse())
+      await discard("a.txt", hunk);
+    expect(sh(dir, "status", "--porcelain")).toBe("");
+  });
+
+  it("restores a file without a trailing newline", async () => {
+    const { dir, write, read, hunks, discard } = await setup("discard-newline");
+    write("b.txt", "one\ntwo");
+    sh(dir, "add", ".");
+    sh(dir, "commit", "-qm", "b");
+    write("b.txt", "one\n2\n");
+    await discard("b.txt", (await hunks("b.txt"))[0]);
+    expect(read("b.txt")).toBe("one\ntwo");
+  });
+
+  it("discards a hunk of a file whose name has spaces", async () => {
+    const { dir, write, read, hunks, discard } = await setup("discard-spaces");
+    write("my file.txt", "one\n");
+    sh(dir, "add", ".");
+    sh(dir, "commit", "-qm", "spaces");
+    write("my file.txt", "two\n");
+    await discard("my file.txt", (await hunks("my file.txt"))[0]);
+    expect(read("my file.txt")).toBe("one\n");
+  });
+
+  it("keeps the file's mode change", async () => {
+    const { dir, write, withLines, read, hunks, discard } =
+      await setup("discard-mode");
+    write("a.txt", withLines({ 2: "first", 28: "third" }));
+    chmodSync(path.join(dir, "a.txt"), 0o755);
+    await discard("a.txt", (await hunks("a.txt"))[0]);
+    expect(read("a.txt")).toBe(withLines({ 28: "third" }));
+    expect(statSync(path.join(dir, "a.txt")).mode & 0o111).not.toBe(0);
+  });
+
+  it("brings back a deleted file", async () => {
+    const { dir, withLines, read, hunks, discard, diff } =
+      await setup("discard-deleted");
+    rmSync(path.join(dir, "a.txt"));
+    await discard("a.txt", (await hunks("a.txt"))[0]);
+    expect(read("a.txt")).toBe(withLines({}));
+    expect(await diff()).toEqual([]);
+  });
+
+  it("deletes a new file", async () => {
+    const { dir, write, hunks, discard, diff } = await setup("discard-new");
+    write("new.txt", "no trailing newline");
+    await discard("new.txt", (await hunks("new.txt"))[0]);
+    expect(existsSync(path.join(dir, "new.txt"))).toBe(false);
+    expect(await diff()).toEqual([]);
+  });
+
+  it("refuses a hunk that has changed since it was shown", async () => {
+    const { write, withLines, read, hunks, discard } =
+      await setup("discard-stale");
+    write("a.txt", withLines({ 2: "first" }));
+    const [hunk] = await hunks("a.txt");
+    write("a.txt", withLines({ 2: "edited since" }));
+    await expect(discard("a.txt", hunk)).rejects.toThrow("has changed");
+    expect(read("a.txt")).toBe(withLines({ 2: "edited since" }));
+  });
+
+  it("refuses a file that isn't among the changes", async () => {
+    const { write, withLines, hunks, discard } = await setup("discard-outside");
+    write("a.txt", withLines({ 2: "first" }));
+    const [hunk] = await hunks("a.txt");
+    await expect(discard("../discard-outside/a.txt", hunk)).rejects.toThrow(
+      "has changed",
+    );
+  });
+
+  it("refuses to undo what a merge brings in from the base", async () => {
+    const { dir, write, withLines, read, hunks, discard } =
+      await setup("discard-merge");
+    sh(dir, "checkout", "-qb", "base");
+    write("a.txt", withLines({ 2: "base", 28: "also base" }));
+    sh(dir, "commit", "-qam", "base");
+    sh(dir, "checkout", "-q", "main");
+    write("a.txt", withLines({ 2: "mine" }));
+    sh(dir, "commit", "-qam", "mine");
+    expect(() => sh(dir, "merge", "--no-commit", "--no-ff", "base")).toThrow();
+    writeFileSync(
+      path.join(data, "context", "discard-merge", "conflicts.json"),
+      JSON.stringify(["a.txt"]),
+    );
+    const resolved = withLines({ 2: "mine and base", 28: "also base" });
+    write("a.txt", resolved);
+    await expect(discard("a.txt", (await hunks("a.txt"))[0])).rejects.toThrow(
+      "merged file",
+    );
+    expect(read("a.txt")).toBe(resolved);
   });
 });
 
@@ -114,7 +265,11 @@ describe("localCheckout", () => {
   it("finds the clone whose origin is the repository", async () => {
     const { ours } = setup();
     const { localCheckout } = await import("../git");
-    expect(await localCheckout({ owner: "buttersolutions", name: "allgravy" })).toBe(ours);
-    expect(await localCheckout({ owner: "buttersolutions", name: "other" })).toBeNull();
+    expect(
+      await localCheckout({ owner: "buttersolutions", name: "allgravy" }),
+    ).toBe(ours);
+    expect(
+      await localCheckout({ owner: "buttersolutions", name: "other" }),
+    ).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { Prisma } from "../generated/prisma";
 import { approve, approvePull, dismiss } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
 import {
+  discardHunk,
   localCheckout,
   pullRequestDiff,
   removeWorktree,
@@ -428,6 +429,15 @@ const handler = server()({
         },
         include: { repository: true },
       });
+    },
+    discardHunk: async ({ id, path, hunk }) => {
+      const item = await workItem(id);
+      if (item.kind !== "AUTHORED_PR")
+        throw new Error("Only changes to your own PR can be discarded");
+      if (item.status !== "READY")
+        throw new Error("Only a ready proposal's changes can be discarded");
+      await discardHunk(id, path, hunk);
+      return item;
     },
     approve: async ({ id }) => {
       await approve(id);

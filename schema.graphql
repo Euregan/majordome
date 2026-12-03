@@ -125,7 +125,7 @@ type Proposal {
 
 type FileDiff {
   path: String!
-  "added, modified, deleted, renamed, untracked"
+  "added, modified, deleted, renamed, untracked, or merged (shown with what the merge brings in)"
   status: String!
   patch: String!
 }
@@ -272,6 +272,8 @@ type Mutation {
   cancelRun(id: ID!): WorkItem!
   "Saves the user's edits to the proposal"
   updateProposal(id: ID!, proposal: ProposalInput!): WorkItem!
+  "Takes one hunk out of the proposed changes to your PR. `hunk` is its text in the file's patch, from its @@ line on."
+  discardHunk(id: ID!, path: String!, hunk: String!): WorkItem!
   "Commits, pushes and posts the proposal"
   approve(id: ID!): WorkItem!
   "Drops the proposal and resets the worktree"

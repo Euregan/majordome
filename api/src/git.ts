@@ -24,7 +24,7 @@ const authArgs = (auth?: GitAuth) =>
       ]
     : [];
 
-type GitOptions = { auth?: GitAuth; allowFailure?: boolean };
+type GitOptions = { auth?: GitAuth; allowFailure?: boolean; input?: string };
 
 export function git(
   cwd: string,
@@ -42,12 +42,13 @@ export async function git(
   options: GitOptions = {},
 ): Promise<string | null> {
   try {
-    const { stdout } = await run("git", [...authArgs(options.auth), ...args], {
+    const running = run("git", [...authArgs(options.auth), ...args], {
       cwd,
       maxBuffer: 64 * 1024 * 1024,
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
-    return stdout;
+    if (options.input !== undefined) running.child.stdin?.end(options.input);
+    return (await running).stdout;
   } catch (error) {
     if (options.allowFailure) return null;
     const { stderr, message } = error as { stderr?: string; message: string };
@@ -99,8 +100,12 @@ export const ensureClone = (repo: Repo, auth: GitAuth) => {
 /** The user's own clone of a repository, among the directories listed in LOCAL_CHECKOUTS */
 export const localCheckout = async (repo: Repo) => {
   const slug = `${repo.owner}/${repo.name}`.toLowerCase();
-  for (const dir of (process.env.LOCAL_CHECKOUTS ?? "").split(":").filter(Boolean)) {
-    const url = (await git(dir, ["remote", "get-url", "origin"], { allowFailure: true }))
+  for (const dir of (process.env.LOCAL_CHECKOUTS ?? "")
+    .split(":")
+    .filter(Boolean)) {
+    const url = (
+      await git(dir, ["remote", "get-url", "origin"], { allowFailure: true })
+    )
       ?.trim()
       .toLowerCase()
       .replace(/\.git$/, "");
@@ -279,6 +284,34 @@ export const worktreeDiff = async (
     });
   }
   return diffs;
+};
+
+/** Takes one hunk, as it appears in worktreeDiff, out of the worktree's changes */
+export const discardHunk = async (
+  itemId: string,
+  filePath: string,
+  hunk: string,
+) => {
+  const file = (await worktreeDiff(itemId)).find(
+    (diff) => diff.path === filePath,
+  );
+  // Not /^@@ /m, which would also match after a lone \r inside a line
+  const [header, ...hunks] = (file?.patch ?? "").split(/(?<=\n)(?=@@ )/);
+  if (!file || !hunks.includes(hunk))
+    throw new Error("This hunk has changed since it was shown");
+  // A merged file's diff includes the base's changes: undoing those would revert them on the base once the PR is merged
+  if (file.status === "merged")
+    throw new Error("Hunks of a merged file can't be discarded");
+
+  const worktree = worktreeDir(itemId);
+  if (file.status === "untracked") {
+    await rm(path.join(worktree, filePath));
+    return;
+  }
+  await git(worktree, ["apply", "--reverse"], {
+    // A mode change belongs to the file, not to this hunk
+    input: header.replace(/^(old|new) mode .*\n/gm, "") + hunk,
+  });
 };
 
 /** Fingerprint of the worktree changes, to notice the user editing what Claude left */

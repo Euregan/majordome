@@ -15,6 +15,7 @@ import {
 import {
   useApproveMutation,
   useCancelRunMutation,
+  useDiscardHunkMutation,
   useDismissMutation,
   useApprovePullMutation,
   useRemoveItemMutation,
@@ -297,6 +298,10 @@ export const Item = ({ id }: { id: string }) => {
   const [removeItem, removing] = useRemoveItemMutation(["id"], after);
   const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
   const [approve, approving, approveError] = useApproveMutation(["id"], after);
+  const [discardHunk] = useDiscardHunkMutation(["id"], after);
+  // The mutation hook stops reporting loading after its first call, and keeps its last error
+  const [discarding, setDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState<string | null>(null);
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -358,6 +363,15 @@ export const Item = ({ id }: { id: string }) => {
   const doApprove = async () => {
     if (dirty) await save();
     await approve({ id }).catch(() => undefined);
+  };
+
+  const discard = async (path: string, hunk: string) => {
+    setDiscarding(true);
+    setDiscardError(null);
+    await discardHunk({ id, path, hunk }).catch((error: Error) =>
+      setDiscardError(error.message),
+    );
+    setDiscarding(false);
   };
 
   const ready = item.status === "READY";
@@ -503,7 +517,7 @@ export const Item = ({ id }: { id: string }) => {
             <button
               className={ui.primary}
               onClick={doApprove}
-              disabled={approving || saving}
+              disabled={approving || saving || discarding}
             >
               <span className={ui.row}>
                 <Check size={14} />
@@ -851,8 +865,15 @@ export const Item = ({ id }: { id: string }) => {
       {item.kind !== "REVIEW_REQUEST" && item.diff.length > 0 && (
         <section className={ui.card}>
           <h2>Changes</h2>
+          {discardError && <p className={ui.error}>{discardError}</p>}
           <Suspense fallback={<p className={ui.subtle}>Loading diff…</p>}>
-            <Diff files={item.diff} />
+            <Diff
+              files={item.diff}
+              onDiscard={
+                ready && item.kind === "AUTHORED_PR" ? discard : undefined
+              }
+              discardDisabled={discarding || approving}
+            />
           </Suspense>
         </section>
       )}

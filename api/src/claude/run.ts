@@ -167,7 +167,7 @@ export const runClaude = async (
         "The user reviewed your proposal and asks for changes:",
         run.feedback!,
         "",
-        "Your previous changes are still in the working tree. Update them and return the full proposal again.",
+        "Your previous changes are still in the working tree, except for what the user discarded or edited since: don't bring that back. Update them and return the full proposal again.",
       ].join("\n");
     } else {
       await log(run.id, "info", "Preparing the worktree");

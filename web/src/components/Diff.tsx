@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, Undo2 } from "lucide-react";
+import type { DiffLineAnnotation } from "@pierre/diffs";
 import { PatchDiff } from "@pierre/diffs/react";
 import { useResolvedColorMode } from "../colorMode";
 import { theme } from "../theme.css";
@@ -39,6 +40,28 @@ const Note = ({ body }: { body: string }) => (
   </div>
 );
 
+const DiscardButton = ({
+  disabled,
+  onClick,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+}) => (
+  <div
+    style={{
+      display: "flex",
+      padding: `${theme.spacing.tiny} ${theme.spacing.small}`,
+      fontFamily: theme.font.main,
+    }}
+  >
+    <button disabled={disabled} onClick={onClick}>
+      <span className={ui.row}>
+        <Undo2 size={14} /> Discard hunk
+      </span>
+    </button>
+  </div>
+);
+
 // GitHub cuts a review comment's hunk at the commented line, so the line counts in its header are too high
 const hunkPatch = (path: string, hunk: string) => {
   const lines = hunk.split("\n").slice(1);
@@ -63,12 +86,33 @@ export const Hunk = ({ path, hunk }: { path: string; hunk: string }) => {
   );
 };
 
+type Annotation =
+  { type: "comment"; body: string } | { type: "discard"; hunk: string };
+
+// The line right above the hunk's first change; 0, above the whole file, when the hunk has no leading context
+const discardAnnotation = (hunk: string): DiffLineAnnotation<Annotation> => {
+  const [header, ...lines] = hunk.split("\n");
+  const start = Number(header.match(/\+(\d+)/)?.[1]);
+  const metadata = { type: "discard", hunk } satisfies Annotation;
+  // Nothing is left of the file: there are no additions to attach to
+  if (start === 0) return { side: "deletions", lineNumber: 0, metadata };
+  return {
+    side: "additions",
+    lineNumber: start - 1 + lines.findIndex((line) => !line.startsWith(" ")),
+    metadata,
+  };
+};
+
 export const Diff = ({
   files,
   comments = [],
+  onDiscard,
+  discardDisabled = false,
 }: {
   files: Array<FileDiff>;
   comments?: Array<Comment>;
+  onDiscard?: (path: string, hunk: string) => void;
+  discardDisabled?: boolean;
 }) => {
   const colorMode = useResolvedColorMode();
   const [split, setSplit] = useState(false);
@@ -114,6 +158,11 @@ export const Diff = ({
       {files.map((file) => {
         const fileComments = comments.filter((c) => c.path === file.path);
         const expanded = open.has(file.path);
+        const hunks =
+          // A merged file's hunks include the base's changes, which aren't the proposal's to discard
+          onDiscard && file.status !== "merged"
+            ? file.patch.split(/(?<=\n)(?=@@ )/).slice(1)
+            : [];
         return (
           <div key={file.path} className={ui.stack} style={{ gap: 4 }}>
             <div
@@ -138,7 +187,7 @@ export const Diff = ({
             </div>
             {expanded &&
               (file.patch.includes("@@") ? (
-                <PatchDiff<{ body: string }, undefined>
+                <PatchDiff<Annotation, undefined>
                   patch={file.patch}
                   options={{
                     themeType: colorMode,
@@ -146,14 +195,26 @@ export const Diff = ({
                     overflow: "wrap",
                     disableFileHeader: true,
                   }}
-                  lineAnnotations={fileComments.map((c) => ({
-                    side: "additions",
-                    lineNumber: c.line,
-                    metadata: { body: c.body },
-                  }))}
-                  renderAnnotation={(annotation) => (
-                    <Note body={annotation.metadata.body} />
-                  )}
+                  lineAnnotations={[
+                    ...fileComments.map<DiffLineAnnotation<Annotation>>(
+                      (c) => ({
+                        side: "additions",
+                        lineNumber: c.line,
+                        metadata: { type: "comment", body: c.body },
+                      }),
+                    ),
+                    ...hunks.map(discardAnnotation),
+                  ]}
+                  renderAnnotation={({ metadata }) =>
+                    metadata.type === "comment" ? (
+                      <Note body={metadata.body} />
+                    ) : (
+                      <DiscardButton
+                        disabled={discardDisabled}
+                        onClick={() => onDiscard?.(file.path, metadata.hunk)}
+                      />
+                    )
+                  }
                 />
               ) : (
                 // Binary files and mode-only changes have no hunks to render
