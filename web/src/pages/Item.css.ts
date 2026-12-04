@@ -9,14 +9,50 @@ export const section = style({
   marginTop: theme.spacing.small,
 });
 
-export const thread = style({
+export const overview = style({
+  display: "grid",
+  gridTemplateColumns:
+    "max-content fit-content(40%) minmax(0, 1fr) max-content",
+  columnGap: theme.spacing.medium,
   border: theme.border.subtle,
   borderRadius: 8,
   overflow: "hidden",
 });
 
+// Each row spans the overview's columns, so the tags, locations and excerpts line up
+export const overviewRow = style({
+  display: "grid",
+  gridColumn: "1 / -1",
+  gridTemplateColumns: "subgrid",
+  alignItems: "center",
+  padding: `${theme.spacing.small} ${theme.spacing.medium}`,
+  color: theme.color.foreground.default,
+  textDecoration: "none",
+  selectors: { "&:hover": { background: theme.color.background.hover } },
+});
+
+globalStyle(`${overviewRow} + ${overviewRow}`, {
+  borderTop: theme.border.subtle,
+});
+
+export const ellipsis = style({
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+});
+
+export const thread = style({
+  border: theme.border.subtle,
+  borderRadius: 8,
+  overflow: "hidden",
+  scrollMarginTop: theme.spacing.medium,
+});
+
 // Positions the code panel beside the thread: the thread itself clips its overflow for its rounded corners
-export const threadSlot = style({ position: "relative" });
+export const threadSlot = style({
+  position: "relative",
+  scrollMarginTop: theme.spacing.medium,
+});
 
 export const threadHeader = style({
   padding: `${theme.spacing.small} ${theme.spacing.medium}`,

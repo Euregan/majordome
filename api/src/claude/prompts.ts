@@ -112,7 +112,7 @@ type Schema = Record<string, unknown>;
 const replySchema: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["threadId", "context", "body", "resolve"],
+  required: ["threadId", "context", "body", "resolve", "outcome"],
   properties: {
     threadId: {
       type: ["string", "null"],
@@ -127,7 +127,13 @@ const replySchema: Schema = {
     resolve: {
       type: "boolean",
       description:
-        "Resolve the thread after replying (only when the feedback is fully addressed)",
+        "Resolve the thread after replying: when the feedback is fully addressed, and always when you dismiss it",
+    },
+    outcome: {
+      type: "string",
+      enum: ["FIXED", "ANSWERED", "DISMISSED"],
+      description:
+        "FIXED: you changed the code to address it. ANSWERED: it called for an answer, not a code change. DISMISSED: you are not acting on it (you disagree, or it's out of scope), and the reply says why",
     },
   },
 };
@@ -318,7 +324,7 @@ export const buildTask = async (
     ...(threads.length
       ? [
           `- Unresolved review threads waiting on the user: ${threads.map((t) => `${t.id} (${t.path})`).join(", ")}.`,
-          "  For each, change the code if the feedback is right, and draft a reply. If you disagree, don't change the code: reply explaining why, and don't resolve the thread.",
+          "  For each, change the code if the feedback is right, and draft a reply. If you disagree, don't change the code: reply explaining why, mark the reply DISMISSED and resolve the thread.",
         ]
       : []),
     ...(comments.length

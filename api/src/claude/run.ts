@@ -14,7 +14,7 @@ import {
 } from "../git";
 import { DATA_DIR, contextDir, worktreeDir } from "../paths";
 import { lastReview, type PullSnapshot } from "../github/pulls";
-import { toProposal } from "../proposal";
+import { proposalFromClaude } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
 import {
   BASE_RULES,
@@ -273,7 +273,7 @@ export const runClaude = async (
     }
 
     const proposal = {
-      ...toProposal(output),
+      ...proposalFromClaude(output),
       edited: false,
       worktreeHash: await worktreeHash(item.id),
     };

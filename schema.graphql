@@ -78,6 +78,13 @@ type Guideline {
   updatedAt: Date!
 }
 
+"What a reply does about the feedback it answers: FIXED in the code, ANSWERED without a code change, or DISMISSED (not acted on, the reply says why)"
+enum ReplyOutcome {
+  FIXED
+  ANSWERED
+  DISMISSED
+}
+
 "A reply to a review thread or a PR conversation comment"
 type Reply {
   "Review thread node id, or null for a top-level PR comment"
@@ -86,6 +93,8 @@ type Reply {
   context: String!
   body: String!
   resolve: Boolean!
+  "Null on a proposal stored before outcomes were recorded"
+  outcome: ReplyOutcome
 }
 
 "A comment on one of your PRs, in a review thread or the conversation"
@@ -201,6 +210,7 @@ input ReplyInput {
   context: String!
   body: String!
   resolve: Boolean!
+  outcome: ReplyOutcome
 }
 
 input ReviewCommentInput {

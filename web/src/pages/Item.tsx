@@ -5,6 +5,7 @@ import {
   BellDot,
   BookPlus,
   Check,
+  CheckCheck,
   EyeOff,
   ThumbsUp,
   ExternalLink,
@@ -23,12 +24,14 @@ import {
   useSaveGuidelineMutation,
   useUpdateProposalMutation,
   useWorkItemQuery,
+  type ReplyOutcome,
 } from "../api";
 import { Avatar } from "../components/Avatar";
 import { GuidelineEditor } from "../components/GuidelineEditor";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
+import { ReplyTag } from "../components/ReplyTag";
 import { displayKind, outcome, timeAgo } from "../labels";
 import { usePoll } from "../poll";
 import * as ui from "../ui.css";
@@ -52,6 +55,7 @@ type Draft = {
     context: string;
     body: string;
     resolve: boolean;
+    outcome: ReplyOutcome | null;
   }>;
   reviewEvent: ReviewEvent;
   reviewBody: string;
@@ -194,6 +198,81 @@ const PullComments = ({
   </div>
 );
 
+const firstLine = (text: string) => text.trim().split("\n")[0];
+
+/** One line per thread, and per reply in the PR conversation, saying what the proposal does about it */
+const CommentsOverview = ({
+  threads,
+  newComments,
+  replies,
+  conversationReplies,
+}: {
+  threads: Array<{
+    id: string;
+    path: string;
+    line: number | null;
+    comments: Array<{ body: string }>;
+  }>;
+  newComments: Array<{ body: string }>;
+  replies: Draft["replies"];
+  conversationReplies: Draft["replies"];
+}) => {
+  const rows = [
+    ...threads.map((thread) => {
+      const reply = replies.find((r) => r.threadId === thread.id);
+      return {
+        anchor: thread.id,
+        where: `${thread.path}${thread.line ? `:${thread.line}` : ""}`,
+        excerpt: reply?.context ?? firstLine(thread.comments[0]?.body ?? ""),
+        reply,
+      };
+    }),
+    ...conversationReplies.map((reply) => ({
+      anchor: "conversation",
+      where: "Conversation",
+      excerpt: reply.context,
+      reply,
+    })),
+    ...(conversationReplies.length === 0 && newComments.length > 0
+      ? [
+          {
+            anchor: "conversation",
+            where: "Conversation",
+            excerpt: firstLine(newComments[0].body),
+            reply: undefined,
+          },
+        ]
+      : []),
+  ];
+  // A single comment's tag is right there in its thread
+  if (rows.length < 2) return null;
+  return (
+    <div className={css.overview}>
+      {rows.map((row, index) => (
+        <a key={index} href={`#${row.anchor}`} className={css.overviewRow}>
+          <ReplyTag reply={row.reply} />
+          <span
+            className={`${ui.mono} ${ui.subtle} ${css.ellipsis}`}
+            title={row.where}
+          >
+            {row.where}
+          </span>
+          <span className={css.ellipsis} style={{ fontSize: 14 }}>
+            {row.excerpt}
+          </span>
+          <span className={`${ui.row} ${ui.subtle}`}>
+            {row.reply?.resolve && (
+              <>
+                <CheckCheck size={14} /> Resolves
+              </>
+            )}
+          </span>
+        </a>
+      ))}
+    </div>
+  );
+};
+
 /** The PR's own changes. Fetched once (big PRs are heavy), not on every refresh. */
 const PullRequestDiff = ({
   id,
@@ -246,7 +325,7 @@ export const Item = ({ id }: { id: string }) => {
         proposal: [
           "summary",
           "commitMessage",
-          { replies: ["threadId", "context", "body", "resolve"] },
+          { replies: ["threadId", "context", "body", "resolve", "outcome"] },
           "reviewEvent",
           "reviewBody",
           { reviewComments: ["path", "line", "body"] },
@@ -349,6 +428,7 @@ export const Item = ({ id }: { id: string }) => {
         replies: draft.replies.map((r) => ({
           ...r,
           threadId: r.threadId ?? undefined,
+          outcome: r.outcome ?? undefined,
         })),
         reviewEvent:
           item.kind === "REVIEW_REQUEST" ? draft.reviewEvent : undefined,
@@ -686,18 +766,41 @@ export const Item = ({ id }: { id: string }) => {
                 otherReplies.length === 0 && (
                   <p className={ui.subtle}>No replies.</p>
                 )}
+              <CommentsOverview
+                threads={item.threads}
+                newComments={item.newComments}
+                replies={draft.replies}
+                conversationReplies={otherReplies.map(
+                  (index) => draft.replies[index],
+                )}
+              />
               {item.threads.map((thread) => {
                 const index = draft.replies.findIndex(
                   (r) => r.threadId === thread.id,
                 );
-                const location = `${thread.path}${thread.line ? `:${thread.line}` : ""}${thread.isResolved ? " (resolved)" : ""}`;
-                const headerClass = `${css.threadHeader} ${ui.mono} ${ui.subtle}`;
+                const header = (
+                  <>
+                    <ReplyTag
+                      reply={index === -1 ? undefined : draft.replies[index]}
+                    />{" "}
+                    <span className={ui.mono}>
+                      {thread.path}
+                      {thread.line ? `:${thread.line}` : ""}
+                      {thread.isResolved ? " (resolved)" : ""}
+                    </span>
+                  </>
+                );
+                const headerClass = `${css.threadHeader} ${ui.subtle}`;
                 return (
-                  <div key={thread.id} className={css.threadSlot}>
+                  <div
+                    key={thread.id}
+                    id={thread.id}
+                    className={css.threadSlot}
+                  >
                     <div className={css.thread}>
                       {thread.diffHunk ? (
                         <details>
-                          <summary className={headerClass}>{location}</summary>
+                          <summary className={headerClass}>{header}</summary>
                           <div className={css.code}>
                             <Suspense
                               fallback={
@@ -709,7 +812,7 @@ export const Item = ({ id }: { id: string }) => {
                           </div>
                         </details>
                       ) : (
-                        <div className={headerClass}>{location}</div>
+                        <div className={headerClass}>{header}</div>
                       )}
                       <PullComments comments={thread.comments} />
                       <div className={css.reply}>
@@ -727,7 +830,7 @@ export const Item = ({ id }: { id: string }) => {
                 );
               })}
               {(item.newComments.length > 0 || otherReplies.length > 0) && (
-                <div className={css.thread}>
+                <div id="conversation" className={css.thread}>
                   <div className={`${css.threadHeader} ${ui.subtle}`}>
                     PR conversation
                   </div>
@@ -736,8 +839,11 @@ export const Item = ({ id }: { id: string }) => {
                   )}
                   {otherReplies.map((index) => (
                     <div key={index} className={css.reply}>
-                      <span className={ui.subtle}>
-                        Your reply to “{draft.replies[index].context}”
+                      <span className={ui.row}>
+                        <ReplyTag reply={draft.replies[index]} />
+                        <span className={ui.subtle}>
+                          Your reply to “{draft.replies[index].context}”
+                        </span>
                       </span>
                       {replyEditor(draft.replies, index)}
                     </div>

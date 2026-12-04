@@ -2,7 +2,13 @@
 export type Proposal = {
   summary: string;
   commitMessage: string | null;
-  replies: Array<{ threadId: string | null; context: string; body: string; resolve: boolean }>;
+  replies: Array<{
+    threadId: string | null;
+    context: string;
+    body: string;
+    resolve: boolean;
+    outcome: "FIXED" | "ANSWERED" | "DISMISSED" | null;
+  }>;
   reviewEvent: "COMMENT" | "APPROVE" | "REQUEST_CHANGES" | null;
   reviewBody: string | null;
   reviewComments: Array<{ path: string; line: number; body: string }>;
@@ -11,7 +17,8 @@ export type Proposal = {
 };
 
 const string = (value: unknown) => (typeof value === "string" ? value : null);
-const array = (value: unknown) => (Array.isArray(value) ? (value as Array<Record<string, unknown>>) : []);
+const array = (value: unknown) =>
+  Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];
 
 export const toProposal = (raw: unknown): Proposal => {
   const value = (raw ?? {}) as Record<string, unknown>;
@@ -24,8 +31,17 @@ export const toProposal = (raw: unknown): Proposal => {
       context: string(r.context) ?? "",
       body: string(r.body) ?? "",
       resolve: r.resolve === true,
+      outcome:
+        r.outcome === "FIXED" ||
+        r.outcome === "ANSWERED" ||
+        r.outcome === "DISMISSED"
+          ? r.outcome
+          : null,
     })),
-    reviewEvent: event === "COMMENT" || event === "APPROVE" || event === "REQUEST_CHANGES" ? event : null,
+    reviewEvent:
+      event === "COMMENT" || event === "APPROVE" || event === "REQUEST_CHANGES"
+        ? event
+        : null,
     reviewBody: string(value.reviewBody),
     reviewComments: array(value.reviewComments).map((c) => ({
       path: string(c.path) ?? "",
@@ -37,6 +53,20 @@ export const toProposal = (raw: unknown): Proposal => {
   };
 };
 
+/** Claude's output as a proposal. Dismissing a review comment ends its thread: the reply says why. */
+export const proposalFromClaude = (output: unknown) => {
+  const proposal = toProposal(output);
+  return {
+    ...proposal,
+    replies: proposal.replies.map((reply) => ({
+      ...reply,
+      resolve:
+        reply.resolve ||
+        (reply.outcome === "DISMISSED" && reply.threadId !== null),
+    })),
+  };
+};
+
 /**
  * Stored next to the proposal: how to tell whether the user has started on it,
  * through an edit in the web app or a change to the worktree in their editor
@@ -44,10 +74,17 @@ export const toProposal = (raw: unknown): Proposal => {
 type ReviewMarks = { edited: boolean; worktreeHash: string | null };
 
 /** Whether the user has started on a proposal. One stored before this was recorded counts as untouched. */
-export const proposalStarted = (marks: ReviewMarks, currentWorktreeHash: string) =>
-  marks.edited || (marks.worktreeHash !== null && marks.worktreeHash !== currentWorktreeHash);
+export const proposalStarted = (
+  marks: ReviewMarks,
+  currentWorktreeHash: string,
+) =>
+  marks.edited ||
+  (marks.worktreeHash !== null && marks.worktreeHash !== currentWorktreeHash);
 
 export const reviewMarks = (raw: unknown): ReviewMarks => {
   const value = (raw ?? {}) as Record<string, unknown>;
-  return { edited: value.edited === true, worktreeHash: string(value.worktreeHash) };
+  return {
+    edited: value.edited === true,
+    worktreeHash: string(value.worktreeHash),
+  };
 };
