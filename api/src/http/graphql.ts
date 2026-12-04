@@ -36,6 +36,7 @@ import {
   setSetting,
   SETTINGS,
 } from "../settings";
+import { discuss, latestSession } from "../scheduler";
 import { addItem, OUTDATED, pollNow, queueRun, removeItem } from "../watcher";
 
 const connections = async () => {
@@ -165,11 +166,32 @@ const handler = server()({
       const replied = new Set(
         toProposal(proposal).replies.map((reply) => reply.threadId),
       );
+      // A run from scratch starts a new session: earlier discussions are not part of the proposal anymore
+      const session = await latestSession(item.id);
+      const turns = session
+        ? await db.run.findMany({
+            where: {
+              workItemId: item.id,
+              sessionId: session.sessionId,
+              threadId: { not: null },
+            },
+            orderBy: { startedAt: "asc" },
+          })
+        : [];
       return snapshot.threads
         .filter((thread) => pending.includes(thread) || replied.has(thread.id))
         .map((thread) => ({
           ...thread,
           comments: thread.comments.map(pullComment),
+          discussion: turns
+            .filter((turn) => turn.threadId === thread.id)
+            .map((turn) => ({
+              id: turn.id,
+              message: turn.feedback ?? "",
+              answer: turn.answer,
+              status: turn.status,
+              error: turn.error,
+            })),
         }));
     },
     newComments: async (item) => {
@@ -222,6 +244,7 @@ const handler = server()({
   ReviewComment: {},
   PullComment: {},
   ReviewThread: {},
+  DiscussionTurn: {},
   Proposal: {},
   FileDiff: {},
   RunEvent: {},
@@ -412,6 +435,10 @@ const handler = server()({
       }
       cancel(id);
       return item;
+    },
+    discuss: async ({ id, threadId, message }) => {
+      await discuss(id, threadId, message);
+      return workItem(id);
     },
     updateProposal: ({ id, proposal }) =>
       updateProposal(id, () => toProposal(proposal)),

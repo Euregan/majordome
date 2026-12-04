@@ -11,7 +11,7 @@ A local butler for your pull requests. Majordome watches GitHub and Linear, runs
 
 On your PRs, each comment is tagged with what Claude did about it (fixed, answered, dismissed, or no reply), with an overview of them all above the threads; a dismissed thread is set to be resolved along with the reply.
 
-In the web app you can edit every reply, comment and message before approving, discard hunks of the changes to your PR, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), or dismiss.
+In the web app you can edit every reply, comment and message before approving, discard hunks of the changes to your PR, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), discuss a review thread with Claude (in that same session: it answers, and can change the code, its reply and the commit message), or dismiss.
 
 **Guidelines** (web app → Guidelines) are appended to Claude Code's system prompt, on top of each repository's own `CLAUDE.md`. Scope each one to all work or one kind (my PRs / reviews / triage), and to all repositories or one.
 

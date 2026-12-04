@@ -13,6 +13,7 @@ import {
 } from "../github/pulls";
 import type { IssueSnapshot } from "../linear/client";
 import { contextDir, worktreeDir } from "../paths";
+import { toProposal } from "../proposal";
 
 const quote = (text: string) =>
   text
@@ -216,7 +217,60 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
   },
 };
 
+export const DISCUSSION_SCHEMA: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["answer", "reply", "commitMessage"],
+  properties: {
+    answer: {
+      type: "string",
+      description:
+        "Your answer to the user, for them only: what you think, and what you changed (markdown)",
+    },
+    reply: {
+      anyOf: [replySchema, { type: "null" }],
+      description:
+        "The reply to post on the thread, when it should change; null keeps the current one",
+    },
+    commitMessage: {
+      type: ["string", "null"],
+      description:
+        "The commit message for all the changes in the working tree, when yours call for a new one; null keeps the current one",
+    },
+  },
+};
+
 type ItemWithRepo = WorkItem & { repository: Repository };
+
+/** One message of the user's discussion about a review thread, sent in the session that prepared the proposal */
+export const discussionTask = (
+  item: ItemWithRepo,
+  threadId: string,
+  message: string,
+) => {
+  const thread = (item.snapshot as unknown as PullSnapshot).threads.find(
+    (t) => t.id === threadId,
+  );
+  const reply = toProposal(item.proposal).replies.find(
+    (r) => r.threadId === threadId,
+  );
+  return [
+    `The user wants to discuss review thread ${threadId}${thread ? ` on ${thread.path}${thread.line ? `:${thread.line}` : ""}` : ""} with you. The thread as it is now:`,
+    ...(thread?.comments ?? []).map(
+      (c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`,
+    ),
+    "",
+    reply
+      ? `The reply that will be posted (the user may have edited yours):\n${quote(reply.body)}`
+      : "No reply to the thread is planned.",
+    "",
+    "The user's message:",
+    message.trim(),
+    "",
+    "Answer them. Change the code if the discussion calls for it, and return the reply to post when it should change. If you need more from the user, ask in your answer: they can write back.",
+    "The working tree holds your changes, plus whatever the user edited or discarded since: keep their edits.",
+  ].join("\n");
+};
 
 const REVIEW_STATES: Record<string, string> = {
   APPROVED: "approved",

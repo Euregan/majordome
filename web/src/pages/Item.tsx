@@ -17,6 +17,7 @@ import {
   useApproveMutation,
   useCancelRunMutation,
   useDiscardHunkMutation,
+  useDiscussMutation,
   useDismissMutation,
   useApprovePullMutation,
   useRemoveItemMutation,
@@ -27,6 +28,7 @@ import {
   type ReplyOutcome,
 } from "../api";
 import { Avatar } from "../components/Avatar";
+import { Discussion } from "../components/Discussion";
 import { GuidelineEditor } from "../components/GuidelineEditor";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
@@ -341,6 +343,7 @@ export const Item = ({ id }: { id: string }) => {
           "isResolved",
           "diffHunk",
           { comments: ["author", "body", "url", "createdAt"] },
+          { discussion: ["id", "message", "answer", "status", "error"] },
         ],
       },
       { newComments: ["author", "body", "url", "createdAt"] },
@@ -378,6 +381,7 @@ export const Item = ({ id }: { id: string }) => {
   const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
   const [approve, approving, approveError] = useApproveMutation(["id"], after);
   const [discardHunk] = useDiscardHunkMutation(["id"], after);
+  const [discuss] = useDiscussMutation(["id"], after);
   // The mutation hook stops reporting loading after its first call, and keeps its last error
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
@@ -460,6 +464,10 @@ export const Item = ({ id }: { id: string }) => {
     item.status === "QUEUED" ||
     item.status === "APPLYING";
   const canEdit = ready && !approving;
+  // The proposal stays on screen while Claude answers, so the discussion and what it changes stay in view
+  const discussing = item.threads.some((thread) =>
+    thread.discussion.some((turn) => turn.status === "RUNNING"),
+  );
   const runs = item.runs;
   const otherReplies = (draft?.replies ?? []).flatMap((reply, index) =>
     item.threads.some((thread) => thread.id === reply.threadId) ? [] : [index],
@@ -706,7 +714,7 @@ export const Item = ({ id }: { id: string }) => {
         )}
       </section>
 
-      {draft && !ready && (
+      {draft && !ready && !discussing && (
         <section className={ui.card}>
           <h2>
             {item.status === "WATCHING"
@@ -717,7 +725,7 @@ export const Item = ({ id }: { id: string }) => {
         </section>
       )}
 
-      {draft && ready && (
+      {draft && (ready || discussing) && (
         <section className={ui.card}>
           <h2>Claude's summary</h2>
           <Markdown>{draft.summary}</Markdown>
@@ -825,6 +833,15 @@ export const Item = ({ id }: { id: string }) => {
                           </>
                         )}
                       </div>
+                      <Discussion
+                        turns={thread.discussion}
+                        disabled={!canEdit || saving || discarding}
+                        onSend={async (message) => {
+                          // Claude reads the reply as saved, and its changes replace the draft
+                          if (dirty) await save();
+                          await discuss({ id, threadId: thread.id, message });
+                        }}
+                      />
                     </div>
                   </div>
                 );

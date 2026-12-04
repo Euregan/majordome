@@ -120,8 +120,12 @@ model Run {
   workItem   WorkItem   @relation(fields: [workItemId], references: [id], onDelete: Cascade)
   status     RunStatus  @default(RUNNING)
   trigger    String
-  // Feedback the user gave when asking for a revision
+  // Feedback the user gave when asking for a revision, or their message in a discussion
   feedback   String?
+  // Set on a discussion: the review thread it's about. It resumes the proposal's session.
+  threadId   String?
+  // Claude's answer to the user's message in a discussion
+  answer     String?
   sessionId  String?
   costUsd    Float?
   error      String?

@@ -68,6 +68,36 @@ export const proposalFromClaude = (output: unknown) => {
 };
 
 /**
+ * Claude's output in a discussion about a review thread: its answer, and the proposal
+ * with the reply to that thread and the commit message replaced when it returned new ones
+ */
+export const applyDiscussion = (
+  proposal: Proposal,
+  threadId: string,
+  output: unknown,
+) => {
+  const value = (output ?? {}) as Record<string, unknown>;
+  const [reply] = proposalFromClaude({
+    replies:
+      value.reply && typeof value.reply === "object"
+        ? [{ ...value.reply, threadId }]
+        : [],
+  }).replies;
+  return {
+    answer: string(value.answer) ?? "",
+    proposal: {
+      ...proposal,
+      commitMessage: string(value.commitMessage) ?? proposal.commitMessage,
+      replies: !reply
+        ? proposal.replies
+        : proposal.replies.some((r) => r.threadId === threadId)
+          ? proposal.replies.map((r) => (r.threadId === threadId ? reply : r))
+          : [...proposal.replies, reply],
+    },
+  };
+};
+
+/**
  * Stored next to the proposal: how to tell whether the user has started on it,
  * through an edit in the web app or a change to the worktree in their editor
  */

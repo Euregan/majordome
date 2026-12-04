@@ -105,6 +105,16 @@ type PullComment {
   createdAt: Date!
 }
 
+"One message of yours in a discussion with Claude about a review thread, and its answer"
+type DiscussionTurn {
+  id: ID!
+  message: String!
+  "Null while Claude works on it, and when the run failed or was stopped"
+  answer: String
+  status: RunStatus!
+  error: String
+}
+
 type ReviewThread {
   id: ID!
   path: String!
@@ -113,6 +123,8 @@ type ReviewThread {
   "The code the thread is about: a diff hunk that ends at the commented line"
   diffHunk: String
   comments: [PullComment!]!
+  "Your discussion with Claude about this thread, in the session behind the current proposal"
+  discussion: [DiscussionTurn!]!
 }
 
 type ReviewComment {
@@ -280,6 +292,8 @@ type Mutation {
   "Queues a new Claude run, optionally with feedback on the current proposal"
   runItem(id: ID!, feedback: String): WorkItem!
   cancelRun(id: ID!): WorkItem!
+  "Sends a message about a review thread on your PR to Claude, in the session behind the proposal. Claude answers, and can change the code, its reply to the thread and the commit message."
+  discuss(id: ID!, threadId: ID!, message: String!): WorkItem!
   "Saves the user's edits to the proposal"
   updateProposal(id: ID!, proposal: ProposalInput!): WorkItem!
   "Takes one hunk out of the proposed changes to your PR. `hunk` is its text in the file's patch, from its @@ line on."

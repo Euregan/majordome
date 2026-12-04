@@ -14,11 +14,13 @@ import {
 } from "../git";
 import { DATA_DIR, contextDir, worktreeDir } from "../paths";
 import { lastReview, type PullSnapshot } from "../github/pulls";
-import { proposalFromClaude } from "../proposal";
+import { applyDiscussion, proposalFromClaude, toProposal } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
 import {
   BASE_RULES,
   buildTask,
+  DISCUSSION_SCHEMA,
+  discussionTask,
   guidelinesFor,
   OUTPUT_SCHEMAS,
 } from "./prompts";
@@ -137,7 +139,8 @@ const worktreeSpec = (item: ItemWithRepo): WorktreeSpec => {
 /**
  * Runs Claude Code on an item and stores its proposal. A run with feedback
  * resumes the previous session on the same worktree; any other run starts
- * from a clean checkout.
+ * from a clean checkout. A discussion about a review thread resumes it too, and
+ * only changes that thread's reply and the commit message in the proposal.
  */
 export const runClaude = async (
   item: ItemWithRepo,
@@ -158,10 +161,17 @@ export const runClaude = async (
 
     let prompt: string;
     // Dismissing deletes the worktree but keeps the session: start over, with the feedback as instructions
-    const revising = Boolean(
+    const resuming = Boolean(
       run.feedback && previousSessionId && existsSync(worktreeDir(item.id)),
     );
-    if (revising) {
+    if (run.threadId) {
+      if (!resuming)
+        throw new Error(
+          "The session behind this proposal is gone: run Claude again",
+        );
+      await log(run.id, "info", "Discussing a review thread");
+      prompt = discussionTask(item, run.threadId, run.feedback!);
+    } else if (resuming) {
       await log(run.id, "info", "Revising the previous proposal");
       prompt = [
         "The user reviewed your proposal and asks for changes:",
@@ -212,7 +222,7 @@ export const runClaude = async (
         abortController: abort,
         env: claudeEnv(),
         model: model || undefined,
-        resume: revising ? previousSessionId! : undefined,
+        resume: resuming ? previousSessionId! : undefined,
         // bypassPermissions requires a non-root user, or IS_SANDBOX=1
         permissionMode: "bypassPermissions",
         allowDangerouslySkipPermissions: true,
@@ -232,7 +242,7 @@ export const runClaude = async (
         },
         outputFormat: {
           type: "json_schema",
-          schema: OUTPUT_SCHEMAS[item.kind],
+          schema: run.threadId ? DISCUSSION_SCHEMA : OUTPUT_SCHEMAS[item.kind],
         },
         stderr: (data) => console.error(`[claude ${item.id}]`, data.trimEnd()),
       },
@@ -270,6 +280,33 @@ export const runClaude = async (
           "Claude committed despite the rules; the commit was undone",
         );
       await git(cwd, ["reset", "-q", "--mixed", head]);
+    }
+
+    if (run.threadId) {
+      const { answer, proposal } = applyDiscussion(
+        toProposal(item.proposal),
+        run.threadId,
+        output,
+      );
+      await log(run.id, "result", "Answered");
+      await db.run.update({
+        where: { id: run.id },
+        data: { status: "SUCCEEDED", finishedAt: new Date(), answer },
+      });
+      await db.workItem.update({
+        where: { id: item.id },
+        data: {
+          status: "READY",
+          error: null,
+          // A discussion is the user working on the proposal: new activity mustn't re-run it from scratch
+          proposal: {
+            ...proposal,
+            edited: true,
+            worktreeHash: await worktreeHash(item.id),
+          },
+        },
+      });
+      return;
     }
 
     const proposal = {
@@ -336,9 +373,12 @@ export const runClaude = async (
       where: { id: item.id },
       data: {
         feedback: null,
-        ...(cancelled
-          ? { status: "DISMISSED" }
-          : { status: "FAILED", error: message }),
+        // A discussion that failed or was stopped leaves the proposal ready: the error shows in the discussion
+        ...(run.threadId
+          ? { status: "READY" }
+          : cancelled
+            ? { status: "DISMISSED" }
+            : { status: "FAILED", error: message }),
       },
     });
   } finally {

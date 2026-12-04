@@ -1,6 +1,14 @@
 import { db } from "./database";
 import { runClaude, runningCount } from "./claude/run";
+import type { PullSnapshot } from "./github/pulls";
 import { getNumberSetting, SETTINGS } from "./settings";
+
+/** The run whose Claude Code session the current proposal comes from: revisions and discussions resume it */
+export const latestSession = (workItemId: string) =>
+  db.run.findFirst({
+    where: { workItemId, status: "SUCCEEDED", sessionId: { not: null } },
+    orderBy: { startedAt: "desc" },
+  });
 
 let timer: NodeJS.Timeout | null = null;
 let ticking = false;
@@ -22,14 +30,7 @@ const tick = async () => {
     });
 
     for (const item of items) {
-      const previous = await db.run.findFirst({
-        where: {
-          workItemId: item.id,
-          status: "SUCCEEDED",
-          sessionId: { not: null },
-        },
-        orderBy: { startedAt: "desc" },
-      });
+      const previous = await latestSession(item.id);
       const run = await db.run.create({
         data: {
           workItemId: item.id,
@@ -59,7 +60,53 @@ export const wakeScheduler = () => {
   void tick();
 };
 
+/**
+ * Sends the user's message about a review thread to Claude, resuming the proposal's session.
+ * It starts right away rather than waiting for a free slot: the user is waiting for the answer.
+ */
+export const discuss = async (
+  id: string,
+  threadId: string,
+  message: string,
+) => {
+  if (!message.trim()) throw new Error("Write a message first");
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  if (item.kind !== "AUTHORED_PR")
+    throw new Error("Only review threads on your own PRs can be discussed");
+  const thread = (item.snapshot as unknown as PullSnapshot).threads.find(
+    (t) => t.id === threadId,
+  );
+  if (!thread) throw new Error("This thread is no longer on the PR");
+  const session = await latestSession(id);
+  if (!session) throw new Error("Claude has no session on this PR yet");
+  // Claimed in one statement, so two messages sent at once can't both resume the session
+  const { count } = await db.workItem.updateMany({
+    where: { id, status: "READY" },
+    data: { status: "RUNNING", error: null },
+  });
+  if (count === 0)
+    throw new Error("Only a proposal waiting for your review can be discussed");
+  const run = await db.run.create({
+    data: {
+      workItemId: id,
+      trigger: `Discussion on ${thread.path}${thread.line ? `:${thread.line}` : ""}`,
+      feedback: message.trim(),
+      threadId,
+      // Resuming keeps the session id: set now, it shows the message in the discussion while Claude works
+      sessionId: session.sessionId,
+    },
+  });
+  void runClaude(item, run, session.sessionId).finally(wakeScheduler);
+};
+
 export const startScheduler = async () => {
+  // Re-running from scratch would throw away the proposal an interrupted discussion was about
+  const discussions = await db.run.findMany({
+    where: { status: "RUNNING", threadId: { not: null } },
+  });
   // Runs don't survive a restart
   await db.run.updateMany({
     where: { status: "RUNNING" },
@@ -68,6 +115,13 @@ export const startScheduler = async () => {
       error: "Interrupted by a restart",
       finishedAt: new Date(),
     },
+  });
+  await db.workItem.updateMany({
+    where: {
+      status: "RUNNING",
+      id: { in: discussions.map((run) => run.workItemId) },
+    },
+    data: { status: "READY" },
   });
   await db.workItem.updateMany({
     where: { status: "RUNNING" },
