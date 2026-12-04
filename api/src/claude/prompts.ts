@@ -1,7 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { db } from "../database";
-import type { Repository, WorkItem, WorkItemKind } from "../generated/prisma";
+import type {
+  Repository,
+  Run,
+  WorkItem,
+  WorkItemKind,
+} from "../generated/prisma";
 import { getJobLog } from "../github/client";
 import { git } from "../git";
 import {
@@ -110,6 +115,25 @@ Hard rules:
 
 type Schema = Record<string, unknown>;
 
+const replyFields = {
+  context: {
+    type: "string",
+    description: "Short quote of what this reply answers",
+  },
+  body: { type: "string", description: "The reply, in markdown" },
+  resolve: {
+    type: "boolean",
+    description:
+      "Resolve the thread after replying: when the feedback is fully addressed, and always when you dismiss it",
+  },
+  outcome: {
+    type: "string",
+    enum: ["FIXED", "ANSWERED", "DISMISSED"],
+    description:
+      "FIXED: you changed the code to address it. ANSWERED: it called for an answer, not a code change. DISMISSED: you are not acting on it (you disagree, or it's out of scope), and the reply says why",
+  },
+};
+
 const replySchema: Schema = {
   type: "object",
   additionalProperties: false,
@@ -120,22 +144,7 @@ const replySchema: Schema = {
       description:
         "Review thread id (PRRT_...) to reply to, or null for a top-level PR comment",
     },
-    context: {
-      type: "string",
-      description: "Short quote of what this reply answers",
-    },
-    body: { type: "string", description: "The reply, in markdown" },
-    resolve: {
-      type: "boolean",
-      description:
-        "Resolve the thread after replying: when the feedback is fully addressed, and always when you dismiss it",
-    },
-    outcome: {
-      type: "string",
-      enum: ["FIXED", "ANSWERED", "DISMISSED"],
-      description:
-        "FIXED: you changed the code to address it. ANSWERED: it called for an answer, not a code change. DISMISSED: you are not acting on it (you disagree, or it's out of scope), and the reply says why",
-    },
+    ...replyFields,
   },
 };
 
@@ -220,17 +229,27 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
 export const DISCUSSION_SCHEMA: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["answer", "reply", "commitMessage"],
+  required: ["answer", "replies", "commitMessage"],
   properties: {
     answer: {
       type: "string",
       description:
         "Your answer to the user, for them only: what you think, and what you changed (markdown)",
     },
-    reply: {
-      anyOf: [replySchema, { type: "null" }],
+    replies: {
+      type: "array",
       description:
-        "The reply to post on the thread, when it should change; null keeps the current one",
+        "The replies to review threads that should change, each replacing the one planned for its thread. Leave out the ones that stay as they are.",
+      items: {
+        ...replySchema,
+        properties: {
+          ...replyFields,
+          threadId: {
+            type: "string",
+            description: "Review thread id (PRRT_...) to reply to",
+          },
+        },
+      },
     },
     commitMessage: {
       type: ["string", "null"],
@@ -242,32 +261,49 @@ export const DISCUSSION_SCHEMA: Schema = {
 
 type ItemWithRepo = WorkItem & { repository: Repository };
 
-/** One message of the user's discussion about a review thread, sent in the session that prepared the proposal */
-export const discussionTask = (
-  item: ItemWithRepo,
-  threadId: string,
-  message: string,
-) => {
-  const thread = (item.snapshot as unknown as PullSnapshot).threads.find(
-    (t) => t.id === threadId,
-  );
-  const reply = toProposal(item.proposal).replies.find(
-    (r) => r.threadId === threadId,
-  );
+const threadLocation = (thread: { path: string; line: number | null }) =>
+  `${thread.path}${thread.line ? `:${thread.line}` : ""}`;
+
+/**
+ * One message of the user's discussion about a review thread or about the changes to a file,
+ * sent in the session that prepared the proposal
+ */
+export const discussionTask = (item: ItemWithRepo, run: Run) => {
+  const { threads } = item.snapshot as unknown as PullSnapshot;
+  const thread = threads.find((t) => t.id === run.threadId);
+  const replies = toProposal(item.proposal).replies.flatMap((reply) => {
+    const replied = threads.find((t) => t.id === reply.threadId);
+    return replied
+      ? [`\n${replied.id} on ${threadLocation(replied)}:\n${quote(reply.body)}`]
+      : [];
+  });
   return [
-    `The user wants to discuss review thread ${threadId}${thread ? ` on ${thread.path}${thread.line ? `:${thread.line}` : ""}` : ""} with you. The thread as it is now:`,
-    ...(thread?.comments ?? []).map(
-      (c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`,
-    ),
+    ...(run.threadId
+      ? [
+          `The user wants to discuss review thread ${run.threadId}${thread ? ` on ${threadLocation(thread)}` : ""} with you. The thread as it is now:`,
+          ...(thread?.comments ?? []).map(
+            (c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`,
+          ),
+        ]
+      : run.hunk
+        ? [
+            `The user wants to discuss your changes to ${run.path} with you, this hunk in particular:`,
+            "```diff",
+            run.hunk.trimEnd(),
+            "```",
+          ]
+        : [
+            `The user is following up on your discussion about your changes to ${run.path}.`,
+          ]),
     "",
-    reply
-      ? `The reply that will be posted (the user may have edited yours):\n${quote(reply.body)}`
-      : "No reply to the thread is planned.",
+    replies.length
+      ? `The replies to review threads that will be posted (the user may have edited yours):\n${replies.join("\n")}`
+      : "No reply to a review thread is planned.",
     "",
     "The user's message:",
-    message.trim(),
+    (run.feedback ?? "").trim(),
     "",
-    "Answer them. Change the code if the discussion calls for it, and return the reply to post when it should change. If you need more from the user, ask in your answer: they can write back.",
+    "Answer them. Change the code if the discussion calls for it, and return the replies that should change. If you need more from the user, ask in your answer: they can write back.",
     "The working tree holds your changes, plus whatever the user edited or discarded since: keep their edits.",
   ].join("\n");
 };

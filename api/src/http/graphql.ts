@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import express from "express";
 import { server } from "../graphql";
 import { db } from "../database";
+import type { Run } from "../generated/prisma";
 import { approve, approvePull, dismiss, updateProposal } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
 import {
@@ -98,6 +99,33 @@ const pullComment = (comment: Comment) => ({
   createdAt: new Date(comment.createdAt),
 });
 
+/**
+ * The item's discussions with Claude, in the session behind its proposal: a run from
+ * scratch starts a new session, and earlier discussions are not part of the proposal anymore
+ */
+const discussionRuns = async (workItemId: string) => {
+  const session = await latestSession(workItemId);
+  return session
+    ? db.run.findMany({
+        where: {
+          workItemId,
+          sessionId: session.sessionId,
+          OR: [{ threadId: { not: null } }, { path: { not: null } }],
+        },
+        orderBy: { startedAt: "asc" },
+      })
+    : [];
+};
+
+const discussionTurn = (run: Run) => ({
+  id: run.id,
+  message: run.feedback ?? "",
+  hunk: run.hunk,
+  answer: run.answer,
+  status: run.status,
+  error: run.error,
+});
+
 const ACTIVE_FIRST = [
   "READY",
   "FAILED",
@@ -166,33 +194,29 @@ const handler = server()({
       const replied = new Set(
         toProposal(proposal).replies.map((reply) => reply.threadId),
       );
-      // A run from scratch starts a new session: earlier discussions are not part of the proposal anymore
-      const session = await latestSession(item.id);
-      const turns = session
-        ? await db.run.findMany({
-            where: {
-              workItemId: item.id,
-              sessionId: session.sessionId,
-              threadId: { not: null },
-            },
-            orderBy: { startedAt: "asc" },
-          })
-        : [];
+      const discussions = await discussionRuns(item.id);
       return snapshot.threads
         .filter((thread) => pending.includes(thread) || replied.has(thread.id))
         .map((thread) => ({
           ...thread,
           comments: thread.comments.map(pullComment),
-          discussion: turns
-            .filter((turn) => turn.threadId === thread.id)
-            .map((turn) => ({
-              id: turn.id,
-              message: turn.feedback ?? "",
-              answer: turn.answer,
-              status: turn.status,
-              error: turn.error,
-            })),
+          discussion: discussions
+            .filter((run) => run.threadId === thread.id)
+            .map(discussionTurn),
         }));
+    },
+    changeDiscussions: async (item) => {
+      if (item.kind !== "AUTHORED_PR") return [];
+      const discussions = await discussionRuns(item.id);
+      const paths = new Set(
+        discussions.flatMap((run) => (run.path === null ? [] : [run.path])),
+      );
+      return [...paths].map((path) => ({
+        path,
+        turns: discussions
+          .filter((run) => run.path === path)
+          .map(discussionTurn),
+      }));
     },
     newComments: async (item) => {
       if (item.kind !== "AUTHORED_PR") return [];
@@ -245,6 +269,7 @@ const handler = server()({
   PullComment: {},
   ReviewThread: {},
   DiscussionTurn: {},
+  ChangeDiscussion: {},
   Proposal: {},
   FileDiff: {},
   RunEvent: {},
@@ -437,7 +462,11 @@ const handler = server()({
       return item;
     },
     discuss: async ({ id, threadId, message }) => {
-      await discuss(id, threadId, message);
+      await discuss(id, { threadId }, message);
+      return workItem(id);
+    },
+    discussChange: async ({ id, path, hunk, message }) => {
+      await discuss(id, { path, hunk: hunk ?? null }, message);
       return workItem(id);
     },
     updateProposal: ({ id, proposal }) =>

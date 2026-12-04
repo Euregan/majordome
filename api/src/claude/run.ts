@@ -139,8 +139,9 @@ const worktreeSpec = (item: ItemWithRepo): WorktreeSpec => {
 /**
  * Runs Claude Code on an item and stores its proposal. A run with feedback
  * resumes the previous session on the same worktree; any other run starts
- * from a clean checkout. A discussion about a review thread resumes it too, and
- * only changes that thread's reply and the commit message in the proposal.
+ * from a clean checkout. A discussion, about a review thread or about the changes
+ * to a file, resumes it too, and only changes the replies and the commit message
+ * Claude returns in the proposal.
  */
 export const runClaude = async (
   item: ItemWithRepo,
@@ -149,6 +150,7 @@ export const runClaude = async (
 ) => {
   const abort = new AbortController();
   running.set(item.id, abort);
+  const discussing = run.threadId !== null || run.path !== null;
 
   try {
     const token = await getSetting(SETTINGS.githubToken);
@@ -164,13 +166,13 @@ export const runClaude = async (
     const resuming = Boolean(
       run.feedback && previousSessionId && existsSync(worktreeDir(item.id)),
     );
-    if (run.threadId) {
+    if (discussing) {
       if (!resuming)
         throw new Error(
           "The session behind this proposal is gone: run Claude again",
         );
-      await log(run.id, "info", "Discussing a review thread");
-      prompt = discussionTask(item, run.threadId, run.feedback!);
+      await log(run.id, "info", "Discussing the proposal");
+      prompt = discussionTask(item, run);
     } else if (resuming) {
       await log(run.id, "info", "Revising the previous proposal");
       prompt = [
@@ -242,7 +244,7 @@ export const runClaude = async (
         },
         outputFormat: {
           type: "json_schema",
-          schema: run.threadId ? DISCUSSION_SCHEMA : OUTPUT_SCHEMAS[item.kind],
+          schema: discussing ? DISCUSSION_SCHEMA : OUTPUT_SCHEMAS[item.kind],
         },
         stderr: (data) => console.error(`[claude ${item.id}]`, data.trimEnd()),
       },
@@ -282,11 +284,11 @@ export const runClaude = async (
       await git(cwd, ["reset", "-q", "--mixed", head]);
     }
 
-    if (run.threadId) {
+    if (discussing) {
       const { answer, proposal } = applyDiscussion(
         toProposal(item.proposal),
-        run.threadId,
         output,
+        (item.snapshot as unknown as PullSnapshot).threads.map((t) => t.id),
       );
       await log(run.id, "result", "Answered");
       await db.run.update({
@@ -374,7 +376,7 @@ export const runClaude = async (
       data: {
         feedback: null,
         // A discussion that failed or was stopped leaves the proposal ready: the error shows in the discussion
-        ...(run.threadId
+        ...(discussing
           ? { status: "READY" }
           : cancelled
             ? { status: "DISMISSED" }

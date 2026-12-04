@@ -83,85 +83,93 @@ describe("proposalStarted", () => {
 
 describe("applyDiscussion", () => {
   const setup = () => {
+    const reply = (threadId: string | null, body: string, outcome: string) => ({
+      threadId,
+      context: "Rename this",
+      body,
+      resolve: false,
+      outcome,
+    });
     const proposal = toProposal({
       summary: "Renamed the helper",
       commitMessage: "Rename the helper",
       replies: [
-        {
-          threadId: "PRRT_1",
-          context: "Rename this",
-          body: "Done",
-          resolve: true,
-          outcome: "FIXED",
-        },
-        {
-          threadId: "PRRT_2",
-          context: "Add a test",
-          body: "Edited by the user",
-          resolve: false,
-          outcome: "ANSWERED",
-        },
+        reply("PRRT_1", "Done", "FIXED"),
+        reply("PRRT_2", "Edited by the user", "ANSWERED"),
+        reply(null, "Thanks for the review", "ANSWERED"),
       ],
     });
-    return { proposal };
+    return { reply, proposal, threadIds: ["PRRT_1", "PRRT_2", "PRRT_3"] };
   };
 
-  it("replaces the discussed thread's reply, resolving it when dismissed, and leaves the others", () => {
-    const { proposal } = setup();
+  it("replaces the replies Claude returns, resolving dismissed threads, and leaves the others", () => {
+    const { reply, proposal, threadIds } = setup();
     const { answer, proposal: discussed } = applyDiscussion(
       proposal,
-      "PRRT_1",
       {
         answer: "You're right, I reverted it",
-        reply: {
-          threadId: "PRRT_9",
-          context: "Rename this",
-          body: "I'd rather keep the name",
-          resolve: false,
-          outcome: "DISMISSED",
-        },
+        replies: [reply("PRRT_1", "I'd rather keep the name", "DISMISSED")],
         commitMessage: "Add a test",
       },
+      threadIds,
     );
     expect(answer).toBe("You're right, I reverted it");
     expect(discussed.commitMessage).toBe("Add a test");
     expect(discussed.replies).toEqual([
       {
-        threadId: "PRRT_1",
-        context: "Rename this",
-        body: "I'd rather keep the name",
+        ...reply("PRRT_1", "I'd rather keep the name", "DISMISSED"),
         resolve: true,
-        outcome: "DISMISSED",
       },
       proposal.replies[1],
+      proposal.replies[2],
     ]);
   });
 
   it("adds a reply to a thread that had none", () => {
-    const { proposal } = setup();
+    const { reply, proposal, threadIds } = setup();
     expect(
-      applyDiscussion(proposal, "PRRT_3", {
-        answer: "Replied",
-        reply: {
-          threadId: "PRRT_3",
-          context: "Why?",
-          body: "Because",
-          resolve: false,
-          outcome: "ANSWERED",
+      applyDiscussion(
+        proposal,
+        {
+          answer: "Replied",
+          replies: [reply("PRRT_3", "Because", "ANSWERED")],
+          commitMessage: null,
         },
-        commitMessage: null,
-      }).proposal.replies.map((reply) => reply.threadId),
-    ).toEqual(["PRRT_1", "PRRT_2", "PRRT_3"]);
+        threadIds,
+      ).proposal.replies.map((r) => r.threadId),
+    ).toEqual(["PRRT_1", "PRRT_2", null, "PRRT_3"]);
   });
 
-  it("keeps the reply and the commit message when Claude returns none", () => {
-    const { proposal } = setup();
+  it("drops replies to threads that aren't on the PR, and to the conversation", () => {
+    const { reply, proposal, threadIds } = setup();
     expect(
-      applyDiscussion(proposal, "PRRT_2", {
-        answer: "It's tested in the e2e suite",
-        reply: null,
-        commitMessage: null,
-      }).proposal,
+      applyDiscussion(
+        proposal,
+        {
+          answer: "Replied",
+          replies: [
+            reply("PRRT_9", "Lost", "ANSWERED"),
+            reply(null, "Also lost", "ANSWERED"),
+          ],
+          commitMessage: null,
+        },
+        threadIds,
+      ).proposal,
+    ).toEqual(proposal);
+  });
+
+  it("keeps the replies and the commit message when Claude returns none", () => {
+    const { proposal, threadIds } = setup();
+    expect(
+      applyDiscussion(
+        proposal,
+        {
+          answer: "It's tested in the e2e suite",
+          replies: [],
+          commitMessage: null,
+        },
+        threadIds,
+      ).proposal,
     ).toEqual(proposal);
   });
 });

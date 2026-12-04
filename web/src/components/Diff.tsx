@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { MessageSquare, Undo2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { MessageSquare, MessagesSquare, Undo2 } from "lucide-react";
 import type { DiffLineAnnotation } from "@pierre/diffs";
 import { PatchDiff } from "@pierre/diffs/react";
 import { useResolvedColorMode } from "../colorMode";
@@ -40,25 +40,16 @@ const Note = ({ body }: { body: string }) => (
   </div>
 );
 
-const DiscardButton = ({
-  disabled,
-  onClick,
-}: {
-  disabled: boolean;
-  onClick: () => void;
-}) => (
+const HunkActions = ({ children }: { children: ReactNode }) => (
   <div
     style={{
       display: "flex",
+      gap: theme.spacing.small,
       padding: `${theme.spacing.tiny} ${theme.spacing.small}`,
       fontFamily: theme.font.main,
     }}
   >
-    <button disabled={disabled} onClick={onClick}>
-      <span className={ui.row}>
-        <Undo2 size={14} /> Discard hunk
-      </span>
-    </button>
+    {children}
   </div>
 );
 
@@ -87,13 +78,13 @@ export const Hunk = ({ path, hunk }: { path: string; hunk: string }) => {
 };
 
 type Annotation =
-  { type: "comment"; body: string } | { type: "discard"; hunk: string };
+  { type: "comment"; body: string } | { type: "hunk"; hunk: string };
 
 // The line right above the hunk's first change; 0, above the whole file, when the hunk has no leading context
-const discardAnnotation = (hunk: string): DiffLineAnnotation<Annotation> => {
+const hunkAnnotation = (hunk: string): DiffLineAnnotation<Annotation> => {
   const [header, ...lines] = hunk.split("\n");
   const start = Number(header.match(/\+(\d+)/)?.[1]);
-  const metadata = { type: "discard", hunk } satisfies Annotation;
+  const metadata = { type: "hunk", hunk } satisfies Annotation;
   // Nothing is left of the file: there are no additions to attach to
   if (start === 0) return { side: "deletions", lineNumber: 0, metadata };
   return {
@@ -108,11 +99,16 @@ export const Diff = ({
   comments = [],
   onDiscard,
   discardDisabled = false,
+  onDiscuss,
+  footer,
 }: {
   files: Array<FileDiff>;
   comments?: Array<Comment>;
   onDiscard?: (path: string, hunk: string) => void;
   discardDisabled?: boolean;
+  onDiscuss?: (path: string, hunk: string) => void;
+  /** Shown under a file's changes, even when the file is collapsed */
+  footer?: (path: string) => ReactNode;
 }) => {
   const colorMode = useResolvedColorMode();
   const [split, setSplit] = useState(false);
@@ -158,9 +154,10 @@ export const Diff = ({
       {files.map((file) => {
         const fileComments = comments.filter((c) => c.path === file.path);
         const expanded = open.has(file.path);
+        // A merged file's hunks include the base's changes, which aren't the proposal's to discard
+        const discardable = onDiscard && file.status !== "merged";
         const hunks =
-          // A merged file's hunks include the base's changes, which aren't the proposal's to discard
-          onDiscard && file.status !== "merged"
+          discardable || onDiscuss
             ? file.patch.split(/(?<=\n)(?=@@ )/).slice(1)
             : [];
         return (
@@ -203,16 +200,33 @@ export const Diff = ({
                         metadata: { type: "comment", body: c.body },
                       }),
                     ),
-                    ...hunks.map(discardAnnotation),
+                    ...hunks.map(hunkAnnotation),
                   ]}
                   renderAnnotation={({ metadata }) =>
                     metadata.type === "comment" ? (
                       <Note body={metadata.body} />
                     ) : (
-                      <DiscardButton
-                        disabled={discardDisabled}
-                        onClick={() => onDiscard?.(file.path, metadata.hunk)}
-                      />
+                      <HunkActions>
+                        {discardable && (
+                          <button
+                            disabled={discardDisabled}
+                            onClick={() => onDiscard(file.path, metadata.hunk)}
+                          >
+                            <span className={ui.row}>
+                              <Undo2 size={14} /> Discard hunk
+                            </span>
+                          </button>
+                        )}
+                        {onDiscuss && (
+                          <button
+                            onClick={() => onDiscuss(file.path, metadata.hunk)}
+                          >
+                            <span className={ui.row}>
+                              <MessagesSquare size={14} /> Discuss
+                            </span>
+                          </button>
+                        )}
+                      </HunkActions>
                     )
                   }
                 />
@@ -220,6 +234,7 @@ export const Diff = ({
                 // Binary files and mode-only changes have no hunks to render
                 <p className={ui.subtle}>No textual changes to show.</p>
               ))}
+            {footer?.(file.path)}
           </div>
         );
       })}

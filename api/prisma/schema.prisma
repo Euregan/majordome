@@ -122,8 +122,12 @@ model Run {
   trigger    String
   // Feedback the user gave when asking for a revision, or their message in a discussion
   feedback   String?
-  // Set on a discussion: the review thread it's about. It resumes the proposal's session.
+  // Set on a discussion about a review thread. A discussion resumes the proposal's session.
   threadId   String?
+  // Set on a discussion about the proposed changes: the file, and the hunk the user's
+  // message is about as it was then (none on a follow-up)
+  path       String?
+  hunk       String?
   // Claude's answer to the user's message in a discussion
   answer     String?
   sessionId  String?

@@ -105,14 +105,22 @@ type PullComment {
   createdAt: Date!
 }
 
-"One message of yours in a discussion with Claude about a review thread, and its answer"
+"One message of yours in a discussion with Claude, and its answer"
 type DiscussionTurn {
   id: ID!
   message: String!
+  "In a discussion about the proposed changes: the hunk the message is about, as it was then (none on a follow-up)"
+  hunk: String
   "Null while Claude works on it, and when the run failed or was stopped"
   answer: String
   status: RunStatus!
   error: String
+}
+
+"Your discussion with Claude about its changes to a file"
+type ChangeDiscussion {
+  path: String!
+  turns: [DiscussionTurn!]!
 }
 
 type ReviewThread {
@@ -204,6 +212,8 @@ type WorkItem {
   newComments: [PullComment!]!
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!
+  "Your discussions with Claude about its changes, by file, in the session behind the current proposal"
+  changeDiscussions: [ChangeDiscussion!]!
   "What the pull request itself changes, against its base branch (empty for triage issues)"
   pullDiff: [FileDiff!]!
   worktreePath: String
@@ -292,8 +302,15 @@ type Mutation {
   "Queues a new Claude run, optionally with feedback on the current proposal"
   runItem(id: ID!, feedback: String): WorkItem!
   cancelRun(id: ID!): WorkItem!
-  "Sends a message about a review thread on your PR to Claude, in the session behind the proposal. Claude answers, and can change the code, its reply to the thread and the commit message."
+  "Sends a message about a review thread on your PR to Claude, in the session behind the proposal. Claude answers, and can change the code, its replies and the commit message."
   discuss(id: ID!, threadId: ID!, message: String!): WorkItem!
+  "Sends a message about Claude's changes to a file of your PR, about one hunk (its text in the file's patch, from its @@ line on) or following up, in the session behind the proposal. Claude answers, and can change the code, its replies and the commit message."
+  discussChange(
+    id: ID!
+    path: String!
+    hunk: String
+    message: String!
+  ): WorkItem!
   "Saves the user's edits to the proposal"
   updateProposal(id: ID!, proposal: ProposalInput!): WorkItem!
   "Takes one hunk out of the proposed changes to your PR. `hunk` is its text in the file's patch, from its @@ line on."

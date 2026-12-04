@@ -6,7 +6,8 @@ export const discussion = style({
   flexDirection: "column",
   gap: theme.spacing.small,
   padding: theme.spacing.medium,
-  borderTop: theme.border.subtle,
+  // Set apart from what comes before it in a thread; on its own, its container frames it
+  selectors: { "* + &": { borderTop: theme.border.subtle } },
 });
 
 export const message = style({

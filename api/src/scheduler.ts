@@ -60,13 +60,24 @@ export const wakeScheduler = () => {
   void tick();
 };
 
+/** What a discussion is about: a review thread, or the changes to a file and one of their hunks (none on a follow-up) */
+type Subject = { threadId: string } | { path: string; hunk: string | null };
+
+/** Where a discussion is, for its run's trigger */
+const location = (snapshot: PullSnapshot, subject: Subject) => {
+  if (!("threadId" in subject)) return subject.path;
+  const thread = snapshot.threads.find((t) => t.id === subject.threadId);
+  if (!thread) throw new Error("This thread is no longer on the PR");
+  return `${thread.path}${thread.line ? `:${thread.line}` : ""}`;
+};
+
 /**
- * Sends the user's message about a review thread to Claude, resuming the proposal's session.
+ * Sends the user's message about their PR's proposal to Claude, resuming its session.
  * It starts right away rather than waiting for a free slot: the user is waiting for the answer.
  */
 export const discuss = async (
   id: string,
-  threadId: string,
+  subject: Subject,
   message: string,
 ) => {
   if (!message.trim()) throw new Error("Write a message first");
@@ -75,11 +86,8 @@ export const discuss = async (
     include: { repository: true },
   });
   if (item.kind !== "AUTHORED_PR")
-    throw new Error("Only review threads on your own PRs can be discussed");
-  const thread = (item.snapshot as unknown as PullSnapshot).threads.find(
-    (t) => t.id === threadId,
-  );
-  if (!thread) throw new Error("This thread is no longer on the PR");
+    throw new Error("Only proposals for your own PRs can be discussed");
+  const where = location(item.snapshot as unknown as PullSnapshot, subject);
   const session = await latestSession(id);
   if (!session) throw new Error("Claude has no session on this PR yet");
   // Claimed in one statement, so two messages sent at once can't both resume the session
@@ -91,10 +99,10 @@ export const discuss = async (
     throw new Error("Only a proposal waiting for your review can be discussed");
   const run = await db.run.create({
     data: {
+      ...subject,
       workItemId: id,
-      trigger: `Discussion on ${thread.path}${thread.line ? `:${thread.line}` : ""}`,
+      trigger: `Discussion on ${where}`,
       feedback: message.trim(),
-      threadId,
       // Resuming keeps the session id: set now, it shows the message in the discussion while Claude works
       sessionId: session.sessionId,
     },
@@ -105,7 +113,10 @@ export const discuss = async (
 export const startScheduler = async () => {
   // Re-running from scratch would throw away the proposal an interrupted discussion was about
   const discussions = await db.run.findMany({
-    where: { status: "RUNNING", threadId: { not: null } },
+    where: {
+      status: "RUNNING",
+      OR: [{ threadId: { not: null } }, { path: { not: null } }],
+    },
   });
   // Runs don't survive a restart
   await db.run.updateMany({

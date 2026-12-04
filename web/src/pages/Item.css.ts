@@ -104,3 +104,9 @@ export const reply = style({
   background: theme.color.background.page,
   borderTop: theme.border.subtle,
 });
+
+export const fileDiscussion = style({
+  border: theme.border.subtle,
+  borderRadius: 8,
+  overflow: "hidden",
+});

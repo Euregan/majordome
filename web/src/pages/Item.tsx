@@ -17,6 +17,7 @@ import {
   useApproveMutation,
   useCancelRunMutation,
   useDiscardHunkMutation,
+  useDiscussChangeMutation,
   useDiscussMutation,
   useDismissMutation,
   useApprovePullMutation,
@@ -349,6 +350,12 @@ export const Item = ({ id }: { id: string }) => {
       { newComments: ["author", "body", "url", "createdAt"] },
       { diff: ["path", "status", "patch"] },
       {
+        changeDiscussions: [
+          "path",
+          { turns: ["id", "message", "hunk", "answer", "status", "error"] },
+        ],
+      },
+      {
         runs: [
           "id",
           "status",
@@ -382,6 +389,11 @@ export const Item = ({ id }: { id: string }) => {
   const [approve, approving, approveError] = useApproveMutation(["id"], after);
   const [discardHunk] = useDiscardHunkMutation(["id"], after);
   const [discuss] = useDiscussMutation(["id"], after);
+  const [discussChange] = useDiscussChangeMutation(["id"], after);
+  // The hunk picked in the changes for the next message about its file
+  const [about, setAbout] = useState<{ path: string; hunk: string } | null>(
+    null,
+  );
   // The mutation hook stops reporting loading after its first call, and keeps its last error
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
@@ -465,13 +477,42 @@ export const Item = ({ id }: { id: string }) => {
     item.status === "APPLYING";
   const canEdit = ready && !approving;
   // The proposal stays on screen while Claude answers, so the discussion and what it changes stay in view
-  const discussing = item.threads.some((thread) =>
-    thread.discussion.some((turn) => turn.status === "RUNNING"),
-  );
+  const discussing = [
+    ...item.threads.flatMap((thread) => thread.discussion),
+    ...item.changeDiscussions.flatMap((discussion) => discussion.turns),
+  ].some((turn) => turn.status === "RUNNING");
   const runs = item.runs;
   const otherReplies = (draft?.replies ?? []).flatMap((reply, index) =>
     item.threads.some((thread) => thread.id === reply.threadId) ? [] : [index],
   );
+
+  const fileDiscussion = (path: string) => {
+    const turns =
+      item.changeDiscussions.find((discussion) => discussion.path === path)
+        ?.turns ?? [];
+    const hunk = about?.path === path ? about.hunk : null;
+    if (turns.length === 0 && !hunk) return null;
+    return (
+      <div className={css.fileDiscussion}>
+        <Discussion
+          turns={turns}
+          about={hunk}
+          onClearAbout={() => setAbout(null)}
+          renderHunk={(text) => (
+            <Suspense fallback={null}>
+              <Hunk path={path} hunk={text} />
+            </Suspense>
+          )}
+          disabled={!canEdit || saving || discarding}
+          onSend={async (message) => {
+            if (dirty) await save();
+            await discussChange({ id, path, hunk: hunk ?? undefined, message });
+            setAbout(null);
+          }}
+        />
+      </div>
+    );
+  };
 
   const replyEditor = (replies: Draft["replies"], index: number) => (
     <>
@@ -985,21 +1026,49 @@ export const Item = ({ id }: { id: string }) => {
         </section>
       )}
 
-      {item.kind !== "REVIEW_REQUEST" && item.diff.length > 0 && (
-        <section className={ui.card}>
-          <h2>Changes</h2>
-          {discardError && <p className={ui.error}>{discardError}</p>}
-          <Suspense fallback={<p className={ui.subtle}>Loading diff…</p>}>
-            <Diff
-              files={item.diff}
-              onDiscard={
-                ready && item.kind === "AUTHORED_PR" ? discard : undefined
-              }
-              discardDisabled={discarding || approving}
-            />
-          </Suspense>
-        </section>
-      )}
+      {item.kind !== "REVIEW_REQUEST" &&
+        (item.diff.length > 0 || item.changeDiscussions.length > 0) && (
+          <section className={ui.card}>
+            <h2>Changes</h2>
+            {discardError && <p className={ui.error}>{discardError}</p>}
+            <Suspense fallback={<p className={ui.subtle}>Loading diff…</p>}>
+              <Diff
+                files={item.diff}
+                onDiscard={
+                  ready && item.kind === "AUTHORED_PR" ? discard : undefined
+                }
+                discardDisabled={discarding || approving}
+                onDiscuss={
+                  ready && item.kind === "AUTHORED_PR"
+                    ? (path, hunk) => setAbout({ path, hunk })
+                    : undefined
+                }
+                footer={
+                  item.kind === "AUTHORED_PR" ? fileDiscussion : undefined
+                }
+              />
+            </Suspense>
+            {/* Claude may have reverted all its changes to a file while discussing it */}
+            {item.changeDiscussions
+              .filter(
+                (discussion) =>
+                  !item.diff.some((file) => file.path === discussion.path),
+              )
+              .map((discussion) => (
+                <div
+                  key={discussion.path}
+                  className={ui.stack}
+                  style={{ gap: 4 }}
+                >
+                  <span className={ui.mono}>
+                    {discussion.path}{" "}
+                    <span className={ui.subtle}>(no longer changed)</span>
+                  </span>
+                  {fileDiscussion(discussion.path)}
+                </div>
+              ))}
+          </section>
+        )}
 
       {item.kind === "REVIEW_REQUEST" && (
         // Remounted after each run, which may have reviewed a newer head

@@ -68,31 +68,37 @@ export const proposalFromClaude = (output: unknown) => {
 };
 
 /**
- * Claude's output in a discussion about a review thread: its answer, and the proposal
- * with the reply to that thread and the commit message replaced when it returned new ones
+ * Claude's output in a discussion: its answer, and the proposal with the replies to the
+ * threads it answered again and the commit message replaced
  */
 export const applyDiscussion = (
   proposal: Proposal,
-  threadId: string,
   output: unknown,
+  threadIds: Array<string>,
 ) => {
   const value = (output ?? {}) as Record<string, unknown>;
-  const [reply] = proposalFromClaude({
-    replies:
-      value.reply && typeof value.reply === "object"
-        ? [{ ...value.reply, threadId }]
-        : [],
-  }).replies;
+  // A reply to a thread that isn't on the PR couldn't be posted
+  const replies = proposalFromClaude({ replies: value.replies }).replies.filter(
+    (reply) => reply.threadId !== null && threadIds.includes(reply.threadId),
+  );
   return {
     answer: string(value.answer) ?? "",
     proposal: {
       ...proposal,
       commitMessage: string(value.commitMessage) ?? proposal.commitMessage,
-      replies: !reply
-        ? proposal.replies
-        : proposal.replies.some((r) => r.threadId === threadId)
-          ? proposal.replies.map((r) => (r.threadId === threadId ? reply : r))
-          : [...proposal.replies, reply],
+      replies: [
+        ...proposal.replies.map(
+          (current) =>
+            replies.find((reply) => reply.threadId === current.threadId) ??
+            current,
+        ),
+        ...replies.filter(
+          (reply) =>
+            !proposal.replies.some(
+              (current) => current.threadId === reply.threadId,
+            ),
+        ),
+      ],
     },
   };
 };
