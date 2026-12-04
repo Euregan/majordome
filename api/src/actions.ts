@@ -11,7 +11,7 @@ import {
   submitReview,
 } from "./github/client";
 import { commentOnIssue, type IssueSnapshot } from "./linear/client";
-import { toProposal, type Proposal } from "./proposal";
+import { reviewMarks, toProposal, type Proposal } from "./proposal";
 import { getSetting, SETTINGS } from "./settings";
 import { pollNow } from "./watcher";
 
@@ -41,12 +41,21 @@ const inlineFallback = (proposal: Proposal) =>
  * replies and resolves threads, submits reviews, opens PRs for triage fixes.
  */
 export const approve = async (id: string) => {
-  const item = await db.workItem.findUniqueOrThrow({ where: { id }, include: { repository: true } });
-  if (item.status !== "READY") throw new Error(`Only a ready proposal can be approved (this one is ${item.status})`);
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  if (item.status !== "READY")
+    throw new Error(
+      `Only a ready proposal can be approved (this one is ${item.status})`,
+    );
   const proposal = toProposal(item.proposal);
   const { owner, name } = item.repository;
 
-  await db.workItem.update({ where: { id }, data: { status: "APPLYING", error: null } });
+  await db.workItem.update({
+    where: { id },
+    data: { status: "APPLYING", error: null },
+  });
   const done: Array<string> = [];
 
   try {
@@ -58,7 +67,7 @@ export const approve = async (id: string) => {
         item.branch!,
         proposal.commitMessage?.trim() || "Address review feedback",
         commitAuthor,
-        { token }
+        { token },
       );
       if (pushed) done.push("pushed");
       for (const reply of proposal.replies) {
@@ -67,7 +76,13 @@ export const approve = async (id: string) => {
           await replyToThread(token, reply.threadId, reply.body);
           if (reply.resolve) await resolveThread(token, reply.threadId);
         } else {
-          await addIssueComment(token, owner, name, Number(item.externalId), reply.body);
+          await addIssueComment(
+            token,
+            owner,
+            name,
+            Number(item.externalId),
+            reply.body,
+          );
         }
         done.push(`replied${reply.threadId ? ` to ${reply.threadId}` : ""}`);
       }
@@ -84,8 +99,17 @@ export const approve = async (id: string) => {
         await submitReview(token, owner, name, Number(item.externalId), review);
       } catch (error) {
         // An inline comment outside the diff fails the whole review: fold them into the body
-        if (!(error instanceof GithubError) || error.status !== 422 || review.comments.length === 0) throw error;
-        await submitReview(token, owner, name, Number(item.externalId), { ...review, body: inlineFallback(proposal), comments: [] });
+        if (
+          !(error instanceof GithubError) ||
+          error.status !== 422 ||
+          review.comments.length === 0
+        )
+          throw error;
+        await submitReview(token, owner, name, Number(item.externalId), {
+          ...review,
+          body: inlineFallback(proposal),
+          comments: [],
+        });
       }
       done.push("review submitted");
     }
@@ -97,9 +121,12 @@ export const approve = async (id: string) => {
         item.branch!,
         proposal.commitMessage?.trim() || `Fix ${issue.identifier}`,
         commitAuthor,
-        { token }
+        { token },
       );
-      if (!pushed) throw new Error("The proposal has no changes to open a pull request with");
+      if (!pushed)
+        throw new Error(
+          "The proposal has no changes to open a pull request with",
+        );
       const pull = await createPullRequest(token, owner, name, {
         title: proposal.prTitle?.trim() || issue.title,
         body: `${proposal.prBody ?? ""}\n\nFixes ${issue.identifier}`.trim(),
@@ -109,10 +136,20 @@ export const approve = async (id: string) => {
       });
       done.push(`opened ${pull.html_url}`);
       const linearKey = await getSetting(SETTINGS.linearApiKey);
-      if (linearKey) await commentOnIssue(linearKey, issue.id, `Draft fix: ${pull.html_url}`).catch(console.error);
+      if (linearKey)
+        await commentOnIssue(
+          linearKey,
+          issue.id,
+          `Draft fix: ${pull.html_url}`,
+        ).catch(console.error);
       await db.workItem.update({
         where: { id },
-        data: { snapshot: { ...issue, pullRequestUrl: pull.html_url } as unknown as Prisma.InputJsonValue },
+        data: {
+          snapshot: {
+            ...issue,
+            pullRequestUrl: pull.html_url,
+          } as unknown as Prisma.InputJsonValue,
+        },
       });
     }
 
@@ -128,7 +165,12 @@ export const approve = async (id: string) => {
     // Keep it READY so the user can fix the proposal and retry; say what already went out
     await db.workItem.update({
       where: { id },
-      data: { status: "READY", error: done.length ? `${message} (already done: ${done.join(", ")})` : message },
+      data: {
+        status: "READY",
+        error: done.length
+          ? `${message} (already done: ${done.join(", ")})`
+          : message,
+      },
     });
     throw error;
   }
@@ -136,25 +178,66 @@ export const approve = async (id: string) => {
 
 /** Approves someone else's PR on GitHub as it is, with no comment, and drops any proposal */
 export const approvePull = async (id: string) => {
-  const item = await db.workItem.findUniqueOrThrow({ where: { id }, include: { repository: true } });
-  if (item.kind !== "REVIEW_REQUEST") throw new Error("Only someone else's PR can be approved");
-  if (item.status === "RUNNING" || item.status === "APPLYING") throw new Error("Wait for the current run to finish");
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  if (item.kind !== "REVIEW_REQUEST")
+    throw new Error("Only someone else's PR can be approved");
+  if (item.status === "RUNNING" || item.status === "APPLYING")
+    throw new Error("Wait for the current run to finish");
   const token = await getSetting(SETTINGS.githubToken);
   if (!token) throw new Error("GitHub is not connected");
-  await submitReview(token, item.repository.owner, item.repository.name, Number(item.externalId), {
-    event: "APPROVE",
-    body: "",
-    commitId: item.headSha,
-    comments: [],
-  });
+  await submitReview(
+    token,
+    item.repository.owner,
+    item.repository.name,
+    Number(item.externalId),
+    {
+      event: "APPROVE",
+      body: "",
+      commitId: item.headSha,
+      comments: [],
+    },
+  );
   await removeWorktree(id, item.repository);
-  return db.workItem.update({ where: { id }, data: { status: "DONE", proposal: Prisma.DbNull, error: null } });
+  return db.workItem.update({
+    where: { id },
+    data: { status: "DONE", proposal: Prisma.DbNull, error: null },
+  });
+};
+
+/** Saves edits to a ready proposal, marked as edited so the watcher doesn't replace it with a new run */
+export const updateProposal = async (
+  id: string,
+  edit: (proposal: Proposal) => Proposal,
+) => {
+  const item = await db.workItem.findUniqueOrThrow({ where: { id } });
+  if (item.status !== "READY")
+    throw new Error("Only a ready proposal can be edited");
+  return db.workItem.update({
+    where: { id },
+    data: {
+      proposal: {
+        ...edit(toProposal(item.proposal)),
+        edited: true,
+        worktreeHash: reviewMarks(item.proposal).worktreeHash,
+      },
+    },
+    include: { repository: true },
+  });
 };
 
 export const dismiss = async (id: string) => {
-  const item = await db.workItem.findUniqueOrThrow({ where: { id }, include: { repository: true } });
-  if (item.status === "RUNNING" || item.status === "APPLYING") throw new Error("Wait for the current run to finish");
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  if (item.status === "RUNNING" || item.status === "APPLYING")
+    throw new Error("Wait for the current run to finish");
   await removeWorktree(id, item.repository);
-  return db.workItem.update({ where: { id }, data: { status: "DISMISSED", proposal: Prisma.DbNull, error: null } });
+  return db.workItem.update({
+    where: { id },
+    data: { status: "DISMISSED", proposal: Prisma.DbNull, error: null },
+  });
 };
-

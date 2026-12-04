@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { localhostHostValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import { db } from "../database";
-import { dismiss } from "../actions";
+import { dismiss, updateProposal } from "../actions";
 import { toProposal } from "../proposal";
 import { worktreeDiff } from "../git";
 import { addItem, OUTDATED, queueRun, removeItem } from "../watcher";
@@ -34,6 +34,17 @@ const summary = (item: ItemRow) => ({
   // Approving (commit, push, post) only happens in the web app
   review: `${WEB_URL}/items/${item.id}`,
 });
+
+const details = async (id: string) => {
+  const item = await findItem(id);
+  return {
+    ...summary(item),
+    proposal: item.proposal ? toProposal(item.proposal) : null,
+    changedFiles: (await worktreeDiff(id)).map(
+      (file) => `${file.status} ${file.path}`,
+    ),
+  };
+};
 
 const json = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -89,15 +100,85 @@ const buildServer = () => {
         "An item's details: Claude's proposal (summary, commit message, replies, review) and the files it changed",
       inputSchema: { id: z.string() },
     },
-    async ({ id }) => {
-      const item = await findItem(id);
-      return json({
-        ...summary(item),
-        proposal: item.proposal ? toProposal(item.proposal) : null,
-        changedFiles: (await worktreeDiff(id)).map(
-          (file) => `${file.status} ${file.path}`,
-        ),
+    async ({ id }) => json(await details(id)),
+  );
+
+  server.registerTool(
+    "update_reply",
+    {
+      description:
+        "Edit a reply Claude proposes on your PR before it's approved: its text, or whether it resolves the review thread. An empty body drops the reply so nothing is posted. Returns the item as get_item does.",
+      inputSchema: {
+        id: z.string(),
+        index: z
+          .number()
+          .int()
+          .min(0)
+          .describe(
+            "The reply's 0-based position in get_item's proposal.replies",
+          ),
+        body: z.string().optional(),
+        resolve: z
+          .boolean()
+          .optional()
+          .describe("Only for a reply in a review thread"),
+      },
+    },
+    async ({ id, index, body, resolve }) => {
+      await updateProposal(id, (proposal) => {
+        const reply = proposal.replies.at(index);
+        if (!reply)
+          throw new Error(`The proposal has no reply at index ${index}`);
+        if (resolve !== undefined && !reply.threadId)
+          throw new Error("Only a reply in a review thread can resolve it");
+        return {
+          ...proposal,
+          replies:
+            body?.trim() === ""
+              ? proposal.replies.toSpliced(index, 1)
+              : proposal.replies.with(index, {
+                  ...reply,
+                  body: body ?? reply.body,
+                  resolve: resolve ?? reply.resolve,
+                }),
+        };
       });
+      return json(await details(id));
+    },
+  );
+
+  server.registerTool(
+    "update_comment",
+    {
+      description:
+        "Edit an inline comment of the review Claude proposes on someone else's PR before it's approved. An empty body drops the comment. Returns the item as get_item does.",
+      inputSchema: {
+        id: z.string(),
+        index: z
+          .number()
+          .int()
+          .min(0)
+          .describe(
+            "The comment's 0-based position in get_item's proposal.reviewComments",
+          ),
+        body: z.string(),
+      },
+    },
+    async ({ id, index, body }) => {
+      await updateProposal(id, (proposal) => {
+        const comment = proposal.reviewComments.at(index);
+        if (!comment)
+          throw new Error(
+            `The proposal has no inline comment at index ${index}`,
+          );
+        return {
+          ...proposal,
+          reviewComments: body.trim()
+            ? proposal.reviewComments.with(index, { ...comment, body })
+            : proposal.reviewComments.toSpliced(index, 1),
+        };
+      });
+      return json(await details(id));
     },
   );
 

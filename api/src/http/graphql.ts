@@ -2,8 +2,7 @@ import { rm } from "node:fs/promises";
 import express from "express";
 import { server } from "../graphql";
 import { db } from "../database";
-import { Prisma } from "../generated/prisma";
-import { approve, approvePull, dismiss } from "../actions";
+import { approve, approvePull, dismiss, updateProposal } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
 import {
   discardHunk,
@@ -29,7 +28,7 @@ import {
 } from "../github/pulls";
 import { getLinearViewer, listTeams } from "../linear/client";
 import { repoDir, worktreeDir } from "../paths";
-import { reviewMarks, toProposal } from "../proposal";
+import { toProposal } from "../proposal";
 import {
   deleteSettings,
   getSetting,
@@ -414,22 +413,8 @@ const handler = server()({
       cancel(id);
       return item;
     },
-    updateProposal: async ({ id, proposal }) => {
-      const item = await workItem(id);
-      if (item.status !== "READY")
-        throw new Error("Only a ready proposal can be edited");
-      return db.workItem.update({
-        where: { id },
-        data: {
-          proposal: {
-            ...toProposal(proposal),
-            edited: true,
-            worktreeHash: reviewMarks(item.proposal).worktreeHash,
-          } as unknown as Prisma.InputJsonValue,
-        },
-        include: { repository: true },
-      });
-    },
+    updateProposal: ({ id, proposal }) =>
+      updateProposal(id, () => toProposal(proposal)),
     discardHunk: async ({ id, path, hunk }) => {
       const item = await workItem(id);
       if (item.kind !== "AUTHORED_PR")

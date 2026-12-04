@@ -36,7 +36,7 @@ Both ports listen on 127.0.0.1 only; there's no login.
 
 ### MCP server
 
-The api serves an MCP server at http://localhost:3100/mcp, to add, list, inspect, re-run, dismiss and stop tracking items from Claude Code. Approving (commit, push, post) stays in the web app.
+The api serves an MCP server at http://localhost:3100/mcp, to add, list, inspect, re-run, dismiss and stop tracking items from Claude Code, and to edit the replies and inline review comments a proposal would post. Approving (commit, push, post) stays in the web app.
 
 ```sh
 claude mcp add --scope user --transport http majordome http://localhost:3100/mcp
