@@ -131,5 +131,5 @@ export const outcome = (item: {
     return `Approving pushes to your existing PR #${item.number} (${item.branch}) and posts your replies.`;
   if (item.kind === "REVIEW_REQUEST")
     return `Approving submits your review on #${item.number}. No code is pushed.`;
-  return `Approving opens a new draft PR for ${item.identifier} from branch ${item.branch}.`;
+  return `Approving opens a new PR for ${item.identifier} from branch ${item.branch}.`;
 };

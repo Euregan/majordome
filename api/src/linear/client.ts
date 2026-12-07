@@ -201,13 +201,3 @@ export const pullReviewUrls = async (
     return new Map<string, string>();
   }
 };
-
-export const commentOnIssue = (apiKey: string, issueId: string, body: string) =>
-  linear(
-    apiKey,
-    `mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }`,
-    {
-      issueId,
-      body,
-    },
-  );

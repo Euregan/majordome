@@ -7,10 +7,11 @@ import {
   GithubError,
   getViewer,
   replyToThread,
+  requestTeamReview,
   resolveThread,
   submitReview,
 } from "./github/client";
-import { commentOnIssue, type IssueSnapshot } from "./linear/client";
+import type { IssueSnapshot } from "./linear/client";
 import { reviewMarks, toProposal, type Proposal } from "./proposal";
 import { getSetting, SETTINGS } from "./settings";
 import { pollNow } from "./watcher";
@@ -27,6 +28,13 @@ const author = async () => {
   }
   return { token, author: { name, email } };
 };
+
+// Triage fixes go to the GitHub team named like the issue's Linear team, and GitHub derives a team's slug from its name this way
+const githubTeamSlug = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 
 const inlineFallback = (proposal: Proposal) =>
   [
@@ -57,6 +65,7 @@ export const approve = async (id: string) => {
     data: { status: "APPLYING", error: null },
   });
   const done: Array<string> = [];
+  let reviewRequestError: string | null = null;
 
   try {
     const { token, author: commitAuthor } = await author();
@@ -132,16 +141,8 @@ export const approve = async (id: string) => {
         body: `${proposal.prBody ?? ""}\n\nFixes ${issue.identifier}`.trim(),
         head: item.branch!,
         base: item.repository.defaultBranch,
-        draft: true,
       });
       done.push(`opened ${pull.html_url}`);
-      const linearKey = await getSetting(SETTINGS.linearApiKey);
-      if (linearKey)
-        await commentOnIssue(
-          linearKey,
-          issue.id,
-          `Draft fix: ${pull.html_url}`,
-        ).catch(console.error);
       await db.workItem.update({
         where: { id },
         data: {
@@ -151,11 +152,29 @@ export const approve = async (id: string) => {
           } as unknown as Prisma.InputJsonValue,
         },
       });
+      const linearTeam = await db.linearTeam.findUnique({
+        where: { id: issue.teamId },
+      });
+      // The PR is open by now, so a failed request must not send the item back to READY: approving again would open a second PR
+      if (linearTeam) {
+        const team = githubTeamSlug(linearTeam.name);
+        reviewRequestError = await requestTeamReview(
+          token,
+          owner,
+          name,
+          pull.number,
+          team,
+        ).then(
+          () => null,
+          (error: unknown) =>
+            `Opened ${pull.html_url}, but couldn't request a review from the ${team} team: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
 
     const updated = await db.workItem.update({
       where: { id },
-      data: { status: "DONE", reasons: [], error: null },
+      data: { status: "DONE", reasons: [], error: reviewRequestError },
     });
     // Pick up the new state (pushed commit, replied threads) right away
     void pollNow();

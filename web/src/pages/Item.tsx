@@ -651,7 +651,7 @@ export const Item = ({ id }: { id: string }) => {
                   : item.kind === "REVIEW_REQUEST"
                     ? "Submit review"
                     : item.kind === "TRIAGE_ISSUE"
-                      ? "Commit & open draft PR"
+                      ? "Commit & open PR"
                       : "Commit, push & reply"}
               </span>
             </button>

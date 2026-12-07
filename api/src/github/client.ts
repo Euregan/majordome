@@ -116,8 +116,11 @@ export const createPullRequest = (
   token: string,
   owner: string,
   name: string,
-  pr: { title: string; body: string; head: string; base: string; draft: boolean }
+  pr: { title: string; body: string; head: string; base: string }
 ) => rest<{ number: number; html_url: string }>(token, "POST", `/repos/${owner}/${name}/pulls`, pr);
+
+export const requestTeamReview = (token: string, owner: string, name: string, number: number, team: string) =>
+  rest(token, "POST", `/repos/${owner}/${name}/pulls/${number}/requested_reviewers`, { team_reviewers: [team] });
 
 /** The PR's diff as GitHub renders it, for when there's no local worktree */
 export const getPullDiff = async (token: string, owner: string, name: string, number: number) => {
