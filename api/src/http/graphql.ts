@@ -12,6 +12,7 @@ import {
   removeWorktree,
   splitPatch,
   worktreeDiff,
+  worktreeHash,
 } from "../git";
 import {
   getPullDiff,
@@ -28,6 +29,7 @@ import {
   type PullSnapshot,
 } from "../github/pulls";
 import { getLinearViewer, listTeams } from "../linear/client";
+import { itemPageChanged, live } from "../live";
 import { repoDir, worktreeDir } from "../paths";
 import { toProposal } from "../proposal";
 import {
@@ -138,7 +140,24 @@ const ACTIVE_FIRST = [
   "CLOSED",
 ];
 
-const handler = server()({
+const workItems = async (all: boolean | undefined) => {
+  const items = await db.workItem.findMany({
+    where: all ? {} : { status: { not: "CLOSED" } },
+    include: { repository: true },
+  });
+  return items.sort(
+    (a, b) =>
+      ACTIVE_FIRST.indexOf(a.status) - ACTIVE_FIRST.indexOf(b.status) ||
+      activityAt(b).getTime() - activityAt(a).getTime(),
+  );
+};
+
+const findWorkItem = (id: string) =>
+  db.workItem
+    .findUnique({ where: { id }, include: { repository: true } })
+    .then((item) => item ?? undefined);
+
+const { listener, subscriptionServer } = server()({
   Repository: {},
   WorkItem: {
     number: (item) => {
@@ -293,21 +312,8 @@ const handler = server()({
         orderBy: { createdAt: "asc" },
         include: { repository: true },
       }),
-    workItems: async (args) => {
-      const items = await db.workItem.findMany({
-        where: args?.all ? {} : { status: { not: "CLOSED" } },
-        include: { repository: true },
-      });
-      return items.sort(
-        (a, b) =>
-          ACTIVE_FIRST.indexOf(a.status) - ACTIVE_FIRST.indexOf(b.status) ||
-          activityAt(b).getTime() - activityAt(a).getTime(),
-      );
-    },
-    workItem: ({ id }) =>
-      db.workItem
-        .findUnique({ where: { id }, include: { repository: true } })
-        .then((i) => i ?? undefined),
+    workItems: (args) => workItems(args?.all),
+    workItem: ({ id }) => findWorkItem(id),
     setting: async ({ key }) =>
       SECRET_SETTINGS.includes(key)
         ? undefined
@@ -478,6 +484,7 @@ const handler = server()({
       if (item.status !== "READY")
         throw new Error("Only a ready proposal's changes can be discarded");
       await discardHunk(id, path, hunk);
+      itemPageChanged(id);
       return item;
     },
     approve: async ({ id }) => {
@@ -493,7 +500,23 @@ const handler = server()({
       return workItem(id);
     },
   },
+  Subscription: {
+    workItems: (args) =>
+      live(
+        () => workItems(args?.all),
+        (change) => change.listed,
+      ),
+    workItem: ({ id }) =>
+      live(
+        () => findWorkItem(id),
+        (change) => change.itemId === id || change.itemId === null,
+        // The user can edit the worktree in their editor, or resume the session from their clone
+        () => worktreeHash(id),
+      ),
+  },
 });
+
+export { subscriptionServer };
 
 const graphqlRouter = express.Router();
 
@@ -501,7 +524,7 @@ graphqlRouter.post("/", async (request, response) => {
   response.setHeader("Content-Type", "application/json");
 
   try {
-    await handler(request, response);
+    await listener(request, response);
   } catch (error) {
     console.error(error);
     response.status(500).json({});

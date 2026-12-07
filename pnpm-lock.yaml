@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  enodia:
+    hash: 647f6141498981d2f9fdf38d8cbb59d79135e78dc41a91aa0033f16ddf72c1a6
+    path: patches/enodia.patch
+
 importers:
 
   .: {}
@@ -28,6 +33,12 @@ importers:
       graphql:
         specifier: ^16.15.0
         version: 16.15.0
+      graphql-ws:
+        specifier: ^6.5.0
+        version: 6.5.0(graphql@16.15.0)(ws@8.23.1)
+      ws:
+        specifier: ^8.23.1
+        version: 8.23.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -41,9 +52,12 @@ importers:
       '@types/node':
         specifier: ^24.19.4
         version: 24.19.4
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       enodia:
         specifier: ^0.16.2
-        version: 0.16.2
+        version: 0.16.2(patch_hash=647f6141498981d2f9fdf38d8cbb59d79135e78dc41a91aa0033f16ddf72c1a6)(@types/ws@8.18.2)(graphql-ws@6.5.0(graphql@16.15.0)(ws@8.23.1))(ws@8.23.1)
       prisma:
         specifier: ^6.19.3
         version: 6.19.3(typescript@5.8.3)
@@ -68,6 +82,9 @@ importers:
       '@vanilla-extract/recipes':
         specifier: ^0.5.7
         version: 0.5.7(@vanilla-extract/css@1.21.3)
+      graphql-ws:
+        specifier: ^6.5.0
+        version: 6.5.0(graphql@16.15.0)(ws@8.23.1)
       lucide-react:
         specifier: ^1.84.0
         version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
@@ -116,7 +133,7 @@ importers:
         version: 4.3.3(vite@6.4.6(@types/node@24.19.4)(jiti@2.7.0)(lightningcss@1.33.0)(tsx@4.23.15))
       enodia:
         specifier: ^0.16.2
-        version: 0.16.2
+        version: 0.16.2(patch_hash=647f6141498981d2f9fdf38d8cbb59d79135e78dc41a91aa0033f16ddf72c1a6)(@types/ws@8.18.2)(graphql-ws@6.5.0(graphql@16.15.0)(ws@8.23.1))(ws@8.23.1)
       eslint:
         specifier: ^9.39.5
         version: 9.39.5(jiti@2.7.0)
@@ -1194,6 +1211,9 @@ packages:
   '@types/unist@3.0.3':
     resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
 
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
+
   '@typescript-eslint/eslint-plugin@8.74.0':
     resolution: {integrity: sha512-z3KXk1+Vm+d82ZRplOoC89ho4Rf1da5ju6sx8//92GnN532U62DGPjECXkkVqtYzIv0zoJlpO39SX2Z9tk6LVw==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
@@ -1843,6 +1863,22 @@ packages:
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
     engines: {node: '>= 0.4'}
+
+  graphql-ws@6.5.0:
+    resolution: {integrity: sha512-VfRzD/1Nq2cw36V/N/ZTDh8htDCiz68fNTqCCEFeC98yox2BoCUePL4LjtXHSh/MwHeKyg9enm5N7V4zfZ4FQg==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@fastify/websocket': ^10 || ^11
+      crossws: ~0.3 || ~0.4
+      graphql: ^15.10.1 || ^16 || ^17
+      ws: ^8
+    peerDependenciesMeta:
+      '@fastify/websocket':
+        optional: true
+      crossws:
+        optional: true
+      ws:
+        optional: true
 
   graphql@16.15.0:
     resolution: {integrity: sha512-32kz9FecohDiC/tgcViwnRXM7HFBVTPiW7pHO+DikKOI5KjhU/jNULOReXsrFqt2WAYbE9xFXsTffJw6iTO8qw==}
@@ -2901,6 +2937,18 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
 
@@ -3754,6 +3802,10 @@ snapshots:
 
   '@types/unist@3.0.3': {}
 
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 24.19.4
+
   '@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@5.8.3))(eslint@9.39.5(jiti@2.7.0))(typescript@5.8.3)':
     dependencies:
       '@eslint-community/regexpp': 4.12.4
@@ -4199,12 +4251,16 @@ snapshots:
 
   encodeurl@2.0.3: {}
 
-  enodia@0.16.2:
+  enodia@0.16.2(patch_hash=647f6141498981d2f9fdf38d8cbb59d79135e78dc41a91aa0033f16ddf72c1a6)(@types/ws@8.18.2)(graphql-ws@6.5.0(graphql@16.15.0)(ws@8.23.1))(ws@8.23.1):
     dependencies:
       graphql: 16.15.0
       prompts: 2.4.2
       typescript: 5.8.3
       zod: 3.25.76
+    optionalDependencies:
+      '@types/ws': 8.18.2
+      graphql-ws: 6.5.0(graphql@16.15.0)(ws@8.23.1)
+      ws: 8.23.1
 
   entities@9.0.0: {}
 
@@ -4520,6 +4576,12 @@ snapshots:
   globals@17.14.0: {}
 
   gopd@1.2.0: {}
+
+  graphql-ws@6.5.0(graphql@16.15.0)(ws@8.23.1):
+    dependencies:
+      graphql: 16.15.0
+    optionalDependencies:
+      ws: 8.23.1
 
   graphql@16.15.0: {}
 
@@ -5846,6 +5908,8 @@ snapshots:
       use-sync-external-store: 1.7.0(react@19.3.1)
 
   wrappy@1.0.2: {}
+
+  ws@8.23.1: {}
 
   yallist@3.1.1: {}
 

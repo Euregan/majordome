@@ -265,6 +265,13 @@ type Query {
   setting(key: String!): String
 }
 
+type Subscription {
+  "The items `workItems` returns: now, and again each time one of them changes"
+  workItems(all: Boolean): [WorkItem!]!
+  "The item: now, and again each time it, its runs or its worktree change"
+  workItem(id: ID!): WorkItem
+}
+
 type Mutation {
   connectGithub(token: String!, email: String): Connections!
   connectLinear(apiKey: String!): Connections!

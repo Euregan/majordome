@@ -5,7 +5,7 @@ import {
   useAddItemMutation,
   useConnectionsQuery,
   useRefreshMutation,
-  useWorkItemsQuery,
+  useWorkItemsSubscription,
 } from "../api";
 import { Status } from "../components/Status";
 import { Avatar } from "../components/Avatar";
@@ -18,7 +18,6 @@ import {
   type DisplayKind,
   type DisplayStatus,
 } from "../labels";
-import { usePoll } from "../poll";
 import * as ui from "../ui.css";
 
 type Section = {
@@ -224,7 +223,7 @@ export const Inbox = () => {
     }
   };
   const [showClosed, setShowClosed] = useState(false);
-  const [, error, items, refetch] = useWorkItemsQuery(
+  const [, error, items] = useWorkItemsSubscription(
     [
       "id",
       "kind",
@@ -246,10 +245,8 @@ export const Inbox = () => {
       { proposal: ["summary"] },
     ],
     { all: showClosed },
-    { fetchPolicy: "cache-and-network" },
   );
-  const [refresh, refreshing] = useRefreshMutation([async () => refetch()]);
-  usePoll(refetch);
+  const [refresh, refreshing] = useRefreshMutation();
 
   return (
     <div className={ui.page}>

@@ -1,0 +1,57 @@
+diff --git a/src/server.ts b/src/server.ts
+index 18f05c820aec4af1766f1a0b5ffad3a718d5b5c1..1a138bcc5cf737943237e3bb64fd4ddcab2cd407 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -500,6 +500,26 @@ const queryResolveExpression = (
+         }context.userContext)`,
+       ];
+ 
++// Not an async generator: one only forwards `return()` once the source yields again, so an
++// unsubscribed source would keep running until its next event
++const mapSubscription = (fieldName: string) => [
++  "                    const iterator = iterable[Symbol.asyncIterator]()",
++  "",
++  "                    return {",
++  "                        [Symbol.asyncIterator]() {",
++  "                            return this",
++  "                        },",
++  "                        next: async () => {",
++  "                            const result = await iterator.next()",
++  `                            return result.done ? result : { done: false, value: { ${fieldName}: result.value } }`,
++  "                        },",
++  "                        return: async () => {",
++  "                            await iterator.return?.()",
++  "                            return { done: true, value: undefined }",
++  "                        },",
++  "                    }",
++];
++
+ const subscriptionResolveExpression = (
+   fieldName: string,
+   withArgs: boolean,
+@@ -518,11 +538,7 @@ const subscriptionResolveExpression = (
+         "",
+         "                    const iterable = permissionResult.content",
+         "",
+-        "                    return (async function* () {",
+-        "                        for await (const value of iterable) {",
+-        `                            yield { ${fieldName}: value }`,
+-        "                        }",
+-        "                    })()",
++        ...mapSubscription(fieldName),
+         "                }",
+       ]
+     : [
+@@ -531,11 +547,7 @@ const subscriptionResolveExpression = (
+           withArgs ? "args, " : ""
+         }context.userContext)`,
+         "",
+-        "                    return (async function* () {",
+-        "                        for await (const value of iterable) {",
+-        `                            yield { ${fieldName}: value }`,
+-        "                        }",
+-        "                    })()",
++        ...mapSubscription(fieldName),
+         "                }",
+       ];
+ 

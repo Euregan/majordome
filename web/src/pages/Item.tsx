@@ -26,6 +26,7 @@ import {
   useSaveGuidelineMutation,
   useUpdateProposalMutation,
   useWorkItemQuery,
+  useWorkItemSubscription,
   type ReplyOutcome,
 } from "../api";
 import { Avatar } from "../components/Avatar";
@@ -36,7 +37,6 @@ import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
 import { ReplyTag } from "../components/ReplyTag";
 import { displayKind, outcome, timeAgo } from "../labels";
-import { usePoll } from "../poll";
 import * as ui from "../ui.css";
 import * as css from "./Item.css";
 
@@ -303,7 +303,7 @@ const PullRequestDiff = ({
 };
 
 export const Item = ({ id }: { id: string }) => {
-  const [, error, item, refetch] = useWorkItemQuery(
+  const [, error, item] = useWorkItemSubscription(
     [
       "id",
       "kind",
@@ -371,25 +371,21 @@ export const Item = ({ id }: { id: string }) => {
       },
     ],
     { id },
-    { fetchPolicy: "cache-and-network" },
   );
-  usePoll(refetch, 3000);
 
-  const after = [() => refetch()];
-  const [runItem, starting, runError] = useRunItemMutation(["id"], after);
-  const [cancelRun] = useCancelRunMutation(["id"], after);
-  const [dismiss, dismissing] = useDismissMutation(["id"], after);
+  const [runItem, starting, runError] = useRunItemMutation(["id"]);
+  const [cancelRun] = useCancelRunMutation(["id"]);
+  const [dismiss, dismissing] = useDismissMutation(["id"]);
   const [approvePull, approvingPull, approvePullError] = useApprovePullMutation(
     ["id"],
-    after,
   );
   const [, navigate] = useLocation();
-  const [removeItem, removing] = useRemoveItemMutation(["id"], after);
-  const [saveProposal, saving] = useUpdateProposalMutation(["id"], after);
-  const [approve, approving, approveError] = useApproveMutation(["id"], after);
-  const [discardHunk] = useDiscardHunkMutation(["id"], after);
-  const [discuss] = useDiscussMutation(["id"], after);
-  const [discussChange] = useDiscussChangeMutation(["id"], after);
+  const [removeItem, removing] = useRemoveItemMutation(["id"]);
+  const [saveProposal, saving] = useUpdateProposalMutation(["id"]);
+  const [approve, approving, approveError] = useApproveMutation(["id"]);
+  const [discardHunk] = useDiscardHunkMutation(["id"]);
+  const [discuss] = useDiscussMutation(["id"]);
+  const [discussChange] = useDiscussChangeMutation(["id"]);
   // The hunk picked in the changes for the next message about its file
   const [about, setAbout] = useState<{ path: string; hunk: string } | null>(
     null,
