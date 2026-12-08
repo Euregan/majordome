@@ -181,12 +181,26 @@ export const prepareWorktree = async (
   } else if (spec.kind === "branch") {
     await addOrReset(clone, worktree, `origin/${spec.branch}`, spec.branch);
     if (spec.mergeBase) {
-      // Leaves conflict markers for Claude; Majordome commits the merge on approval
-      await git(
-        worktree,
-        ["merge", "--no-commit", "--no-ff", `origin/${spec.mergeBase}`],
-        { allowFailure: true },
-      );
+      // Leaves conflict markers for Claude; Majordome commits the merge on approval, as the user.
+      // git merge refuses to start without an identity, even with --no-commit.
+      await git(worktree, [
+        "-c",
+        "user.name=Majordome",
+        "-c",
+        "user.email=majordome@localhost",
+        "merge",
+        "--no-commit",
+        "--no-ff",
+        `origin/${spec.mergeBase}`,
+      ]).catch(async (error) => {
+        // A conflict fails the merge but leaves it in progress
+        if (
+          (await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], {
+            allowFailure: true,
+          })) === null
+        )
+          throw error;
+      });
       conflicts = (
         await git(worktree, ["diff", "--name-only", "--diff-filter=U"])
       )

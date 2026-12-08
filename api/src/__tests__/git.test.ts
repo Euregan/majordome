@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const data = mkdtempSync(path.join(tmpdir(), "majordome-"));
 process.env.DATA_DIR = data;
@@ -212,6 +212,61 @@ describe("discardHunk", () => {
       "merged file",
     );
     expect(read("a.txt")).toBe(resolved);
+  });
+});
+
+describe("prepareWorktree", () => {
+  const setup = (id: string) => {
+    const upstream = mkdtempSync(path.join(tmpdir(), "upstream-"));
+    const write = (content: string) =>
+      writeFileSync(path.join(upstream, "a.txt"), content);
+    sh(upstream, "init", "-q", "-b", "main");
+    write("one\n");
+    sh(upstream, "add", ".");
+    sh(upstream, "commit", "-qm", "init");
+    sh(upstream, "checkout", "-qb", "feature");
+    write("one\nfeature\n");
+    sh(upstream, "commit", "-qam", "feature");
+    sh(upstream, "checkout", "-q", "main");
+    write("one\nmain\n");
+    sh(upstream, "commit", "-qam", "main");
+    const repo = { owner: "local", name: id };
+    mkdirSync(path.join(data, "repos", repo.owner), { recursive: true });
+    sh(
+      path.join(data, "repos", repo.owner),
+      "clone",
+      "-q",
+      "--bare",
+      upstream,
+      `${id}.git`,
+    );
+    // Like a machine with no git identity configured
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    vi.stubEnv("GIT_CONFIG_COUNT", "1");
+    vi.stubEnv("GIT_CONFIG_KEY_0", "user.useConfigOnly");
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "true");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    return { repo, worktree: path.join(data, "worktrees", id) };
+  };
+
+  it("leaves the base's conflicts in the worktree for Claude", async () => {
+    const { repo, worktree } = setup("prepare-conflict");
+    const { prepareWorktree } = await import("../git");
+    const prepared = await prepareWorktree(
+      "prepare-conflict",
+      repo,
+      { kind: "branch", branch: "feature", mergeBase: "main" },
+      { token: "unused" },
+    );
+    expect(prepared.conflicts).toEqual(["a.txt"]);
+    expect(readFileSync(path.join(worktree, "a.txt"), "utf8")).toContain(
+      "<<<<<<<",
+    );
+    expect(sh(worktree, "rev-parse", "MERGE_HEAD").trim()).toBe(
+      sh(worktree, "rev-parse", "origin/main").trim(),
+    );
   });
 });
 
