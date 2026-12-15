@@ -380,14 +380,27 @@ const { listener, subscriptionServer } = server()({
       void pollNow();
       return repository;
     },
-    updateRepository: ({ id, enabled, defaultBranch }) =>
-      db.repository.update({
+    updateRepository: async ({ id, enabled, defaultBranch, ignoredChecks }) => {
+      const repository = await db.repository.update({
         where: { id },
         data: {
           ...(enabled != null ? { enabled } : {}),
           ...(defaultBranch ? { defaultBranch } : {}),
+          ...(ignoredChecks
+            ? {
+                ignoredChecks: [
+                  ...new Set(
+                    ignoredChecks.map((name) => name.trim()).filter(Boolean),
+                  ),
+                ],
+              }
+            : {}),
         },
-      }),
+      });
+      // So the inbox stops showing the ignored failures without waiting for the next poll
+      if (ignoredChecks) void pollNow();
+      return repository;
+    },
     removeRepository: async ({ id }) => {
       const repository = await db.repository.findUniqueOrThrow({
         where: { id },

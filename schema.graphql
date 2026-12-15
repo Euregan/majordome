@@ -56,6 +56,8 @@ type Repository {
   name: String!
   defaultBranch: String!
   enabled: Boolean!
+  "CI check names whose failures count as passing: they don't make a PR need work, and Claude isn't asked to fix them"
+  ignoredChecks: [String!]!
 }
 
 type LinearTeam {
@@ -283,6 +285,7 @@ type Mutation {
     id: ID!
     enabled: Boolean
     defaultBranch: String
+    ignoredChecks: [String!]
   ): Repository!
   removeRepository(id: ID!): Boolean!
 

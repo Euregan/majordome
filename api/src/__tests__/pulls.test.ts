@@ -37,7 +37,7 @@ const pull = (overrides: Partial<PullSnapshot> = {}): PullSnapshot => ({
 
 describe("analyzeAuthored", () => {
   it("has nothing to do on a quiet PR", () => {
-    expect(analyzeAuthored(pull(), "me").actionable).toBe(false);
+    expect(analyzeAuthored(pull(), "me", []).actionable).toBe(false);
   });
 
   it("flags threads waiting on the user, not those they answered last", () => {
@@ -53,6 +53,7 @@ describe("analyzeAuthored", () => {
     const analysis = analyzeAuthored(
       pull({ threads: [thread("t1", "alice"), thread("t2", "me")] }),
       "me",
+      [],
     );
     expect(analysis.reasons).toEqual(["1 unresolved review thread"]);
   });
@@ -68,6 +69,7 @@ describe("analyzeAuthored", () => {
         ],
       }),
       "me",
+      [],
     );
     expect(analysis.reasons).toEqual(["1 new comment"]);
   });
@@ -77,15 +79,15 @@ describe("analyzeAuthored", () => {
       checks: [{ name: "test", state: "FAILURE", url: null, jobId: 1 }],
       mergeable: "CONFLICTING",
     });
-    const a = analyzeAuthored(failing, "me");
+    const a = analyzeAuthored(failing, "me", []);
     expect(a.reasons).toEqual([
       "CI failing: test",
       "Merge conflicts with main",
     ]);
     expect(
-      analyzeAuthored({ ...failing, headSha: "def" }, "me").fingerprint,
+      analyzeAuthored({ ...failing, headSha: "def" }, "me", []).fingerprint,
     ).not.toBe(a.fingerprint);
-    expect(analyzeAuthored(failing, "me").fingerprint).toBe(a.fingerprint);
+    expect(analyzeAuthored(failing, "me", []).fingerprint).toBe(a.fingerprint);
   });
 
   it("ignores pending checks", () => {
@@ -95,7 +97,21 @@ describe("analyzeAuthored", () => {
           checks: [{ name: "test", state: "PENDING", url: null, jobId: null }],
         }),
         "me",
+        [],
       ).actionable,
+    ).toBe(false);
+  });
+
+  it("counts ignored checks as passing", () => {
+    const checks = [
+      { name: "e2e", state: "FAILURE", url: null, jobId: 1 },
+      { name: "lint", state: "FAILURE", url: null, jobId: 2 },
+    ];
+    expect(analyzeAuthored(pull({ checks }), "me", ["e2e"]).reasons).toEqual([
+      "CI failing: lint",
+    ]);
+    expect(
+      analyzeAuthored(pull({ checks }), "me", ["e2e", "lint"]).actionable,
     ).toBe(false);
   });
 });

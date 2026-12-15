@@ -46,13 +46,13 @@ type Observation = Seen & {
 
 const pullObservation = (
   kind: "AUTHORED_PR" | "REVIEW_REQUEST",
-  repositoryId: string,
+  repository: Repository,
   pull: PullSnapshot,
   login: string,
   reviewUrls: Map<string, string>,
 ): Observation => ({
   kind,
-  repositoryId,
+  repositoryId: repository.id,
   externalId: String(pull.number),
   title: pull.title,
   url: reviewUrls.get(pull.url.toLowerCase()) ?? pull.url,
@@ -60,7 +60,7 @@ const pullObservation = (
   baseBranch: pull.baseRefName,
   headSha: pull.headSha,
   snapshot: pull,
-  ...analyze(kind, pull, login),
+  ...analyze(kind, pull, login, repository.ignoredChecks),
 });
 
 const issueObservation = (
@@ -75,7 +75,7 @@ const issueObservation = (
   url: issue.url,
   branch: issue.branchName,
   snapshot: issue,
-  ...analyze("TRIAGE_ISSUE", issue, ""),
+  ...analyze("TRIAGE_ISSUE", issue, "", []),
 });
 
 export const OUTDATED =
@@ -105,6 +105,7 @@ export const analyze = (
   kind: WorkItemKind,
   snapshot: PullSnapshot | IssueSnapshot,
   login: string,
+  ignoredChecks: Array<string>,
 ) =>
   "identifier" in snapshot
     ? {
@@ -114,7 +115,7 @@ export const analyze = (
         reasons: [`Priority: ${snapshot.priority}`],
       }
     : kind === "AUTHORED_PR"
-      ? analyzeAuthored(snapshot, login)
+      ? analyzeAuthored(snapshot, login, ignoredChecks)
       : analyzeReview(snapshot, login);
 
 /** Records what GitHub/Linear show for an item and queues a Claude run when something new needs doing */
@@ -369,7 +370,7 @@ const pollGithub = async (repos: Array<Repository>) => {
     if (!repo || canceled.has(pullUrl(summary))) continue;
     const observation = pullObservation(
       "AUTHORED_PR",
-      repo.id,
+      repo,
       await resolvePull(token, "AUTHORED_PR", repo.id, summary),
       login,
       reviewUrls,
@@ -383,7 +384,7 @@ const pollGithub = async (repos: Array<Repository>) => {
     if (!repo || canceled.has(pullUrl(summary))) continue;
     const observation = pullObservation(
       "REVIEW_REQUEST",
-      repo.id,
+      repo,
       await resolvePull(token, "REVIEW_REQUEST", repo.id, summary),
       login,
       reviewUrls,
@@ -500,7 +501,7 @@ const pollManual = async () => {
         (await observe(
           pullObservation(
             item.kind,
-            item.repositoryId,
+            item.repository,
             pull,
             login,
             await pullReviewUrls(apiKey, [pull.url]),
@@ -556,7 +557,7 @@ export const addItem = async (
     const repository = await ensureRepository(token, pull.owner, pull.repo);
     const observation = pullObservation(
       pull.author === login ? "AUTHORED_PR" : "REVIEW_REQUEST",
-      repository.id,
+      repository,
       pull,
       login,
       await pullReviewUrls(await getSetting(SETTINGS.linearApiKey), [pull.url]),
@@ -619,7 +620,10 @@ const repositoryByName = async (fullName: string) => {
 
 /** Queues a Claude run, with the user's feedback on the current proposal if any */
 export const queueRun = async (id: string, feedback?: string | null) => {
-  const item = await db.workItem.findUniqueOrThrow({ where: { id } });
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
   if (["QUEUED", "RUNNING", "APPLYING"].includes(item.status))
     throw new Error("Claude is already on it");
   // The run covers everything up to the latest poll, so the watcher mustn't queue it again
@@ -627,6 +631,7 @@ export const queueRun = async (id: string, feedback?: string | null) => {
     item.kind,
     item.snapshot as unknown as PullSnapshot | IssueSnapshot,
     (await getSetting(SETTINGS.githubLogin)) ?? "",
+    item.repository.ignoredChecks,
   );
   await db.workItem.update({
     where: { id },

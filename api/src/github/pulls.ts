@@ -422,8 +422,8 @@ const FAILED = new Set([
 ]);
 const isBot = (login: string) => login.endsWith("[bot]");
 
-export const failingChecks = (pull: PullSnapshot) =>
-  pull.checks.filter((c) => FAILED.has(c.state));
+export const failingChecks = (pull: PullSnapshot, ignored: Array<string>) =>
+  pull.checks.filter((c) => FAILED.has(c.state) && !ignored.includes(c.name));
 
 /** Threads whose last word isn't the user's */
 export const pendingThreads = (pull: PullSnapshot, login: string) =>
@@ -443,10 +443,14 @@ export const pendingComments = (pull: PullSnapshot, login: string) => {
 };
 
 /** What needs doing on one of the user's PRs, and a hash of it to detect changes */
-export const analyzeAuthored = (pull: PullSnapshot, login: string) => {
+export const analyzeAuthored = (
+  pull: PullSnapshot,
+  login: string,
+  ignoredChecks: Array<string>,
+) => {
   const threads = pendingThreads(pull, login);
   const comments = pendingComments(pull, login);
-  const failing = failingChecks(pull);
+  const failing = failingChecks(pull, ignoredChecks);
   const conflicting = pull.mergeable === "CONFLICTING";
 
   const reasons = [

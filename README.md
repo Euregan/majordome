@@ -31,7 +31,7 @@ The api applies pending database migrations each time it starts. After pulling c
 Open http://localhost:5180 → Settings:
 
 1. **GitHub**: a personal access token (classic with `repo` + `user:email`, or fine-grained with read/write contents and pull requests, read checks and actions).
-2. **Repositories** to watch.
+2. **Repositories** to watch, and for each the CI jobs to ignore: their failures count as passing, so they don't make a PR need work and Claude isn't asked to fix them.
 3. **Linear** (optional): a personal API key, then tick the teams to watch and the repository each team's fixes go to.
 
 Both ports listen on 127.0.0.1 only; there's no login.

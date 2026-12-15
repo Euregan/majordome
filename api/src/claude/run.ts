@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { db } from "../database";
 import type { Repository, Run, WorkItem } from "../generated/prisma";
@@ -26,6 +28,8 @@ import {
 } from "./prompts";
 
 type ItemWithRepo = WorkItem & { repository: Repository };
+
+const exec = promisify(execFile);
 
 // Git operations that would commit, stage or move the branch: Majordome does those on approval
 const GIT_DENYLIST = [
@@ -58,17 +62,21 @@ export const cancel = (itemId: string) => running.get(itemId)?.abort();
 export const claudeConfigured = () =>
   Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY);
 
+const CLAUDE_HOME = path.join(DATA_DIR, "claude-home");
+// Corepack's pnpm shims: the image has corepack but no pnpm, and they pick the version the repository pins
+const CLAUDE_BIN = path.join(CLAUDE_HOME, "bin");
+
 /**
  * Claude gets a minimal environment: no database URL, no GitHub or Linear
  * token. HOME is kept under data/ so sessions survive restarts (for revisions).
  */
 const claudeEnv = () => {
   const env: Record<string, string> = {
-    HOME: path.join(DATA_DIR, "claude-home"),
+    HOME: CLAUDE_HOME,
     CI: "1",
+    PATH: `${CLAUDE_BIN}:${process.env.PATH ?? ""}`,
   };
   for (const key of [
-    "PATH",
     "LANG",
     "TERM",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -206,7 +214,13 @@ export const runClaude = async (
       ].join("\n");
     }
     const head = (await git(cwd, ["rev-parse", "HEAD"])).trim();
-    await mkdir(claudeEnv().HOME, { recursive: true });
+    await mkdir(CLAUDE_BIN, { recursive: true });
+    await exec("corepack", [
+      "enable",
+      "--install-directory",
+      CLAUDE_BIN,
+      "pnpm",
+    ]);
     const model = await getSetting(SETTINGS.claudeModel);
     const guidelines = await guidelinesFor(item.kind, item.repositoryId);
 

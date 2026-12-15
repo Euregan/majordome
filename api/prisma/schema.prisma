@@ -21,6 +21,8 @@ model Repository {
   name          String
   defaultBranch String       @default("main")
   enabled       Boolean      @default(true)
+  // CI check names whose failures count as passing (flaky jobs, jobs a PR can't fix)
+  ignoredChecks String[]     @default([])
   createdAt     DateTime     @default(now())
   items         WorkItem[]
   guidelines    Guideline[]

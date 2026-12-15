@@ -27,7 +27,7 @@ const quote = (text: string) =>
     .map((line) => `> ${line}`)
     .join("\n");
 
-const pullMarkdown = (pull: PullSnapshot) =>
+const pullMarkdown = (pull: PullSnapshot, ignoredChecks: Array<string>) =>
   [
     `# PR #${pull.number}: ${pull.title}`,
     `${pull.url} by @${pull.author}, ${pull.headRefName} → ${pull.baseRefName}`,
@@ -50,7 +50,8 @@ const pullMarkdown = (pull: PullSnapshot) =>
     "",
     "## Checks",
     ...pull.checks.map(
-      (c) => `- ${c.name}: ${c.state}${c.url ? ` (${c.url})` : ""}`,
+      (c) =>
+        `- ${c.name}: ${c.state}${ignoredChecks.includes(c.name) ? " (ignored: treat it as passing)" : ""}${c.url ? ` (${c.url})` : ""}`,
     ),
   ].join("\n");
 
@@ -345,7 +346,10 @@ export const buildTask = async (
   }
 
   const pull = item.snapshot as unknown as PullSnapshot;
-  await writeFile(path.join(dir, "pr.md"), pullMarkdown(pull));
+  await writeFile(
+    path.join(dir, "pr.md"),
+    pullMarkdown(pull, item.repository.ignoredChecks),
+  );
 
   if (item.kind === "REVIEW_REQUEST") {
     const previous = lastReview(pull, login);
@@ -385,7 +389,7 @@ export const buildTask = async (
   // AUTHORED_PR
   const threads = pendingThreads(pull, login);
   const comments = pendingComments(pull, login);
-  const failing = failingChecks(pull);
+  const failing = failingChecks(pull, item.repository.ignoredChecks);
   const ciDir = path.join(dir, "ci");
   const logs: Array<string> = [];
   for (const check of failing) {
@@ -424,8 +428,16 @@ export const buildTask = async (
       : []),
     ...(failing.length
       ? [
-          `- Failing checks: ${failing.map((c) => c.name).join(", ")}.${logs.length ? ` Log tails: ${logs.join(", ")}.` : " No logs could be fetched; reproduce locally."}`,
-          "  Find the cause and fix it. If the failure is flaky or unrelated to this PR, say so in the summary instead.",
+          `- Failing checks: ${failing.map((c) => c.name).join(", ")}.${logs.length ? ` Full logs (search them, errors can be far from the end): ${logs.join(", ")}.` : " No logs could be fetched."}`,
+          "  For a lint, build, type-check or test job, find the command it runs (in its log, or its workflow in .github/workflows) and run the same tool locally with `pnpm dlx`, from the directory the job runs it in, at the version the repository pins (package.json, or the catalog in pnpm-workspace.yaml), with the same env vars and Node options.",
+          "  Run it over the same scope as the job: for lint and type-check, everything the job checks (usually the whole package), not only the files you changed; for tests, the failing test files the log names. For example:",
+          '  `pnpm dlx eslint@<version> "src/**/*.ts"`, `pnpm dlx prettier@<version> --check .`, `pnpm --package=typescript@<version> dlx tsc --noEmit -p <tsconfig>`, `pnpm dlx vitest@<version> run <files>`.',
+          "  Reproduce the failure first, even when you expect to change nothing. Then fix it, run the job's command again, and repeat until it exits 0. The job fails on the exit code, so anything that makes the tool exit non-zero is a failure, warnings and notices included (like eslint's unused suppressions).",
+          "  Don't stop when the code looks right, when your own files pass, or when the error you saw in the log is gone: only the job's command exiting 0 shows the job will pass.",
+          "  When a tool fails to start or to load its config, that's not a reason to stop: read its error, fix the invocation (directory, version, config or tsconfig path) and run it again. Never fall back to checking by eye.",
+          "  An error in a file this PR doesn't touch still fails this PR's job: fix it here too, and say in the summary that it comes from the base branch. Never dismiss a failure as pre-existing or unrelated.",
+          "  For any other check, find the cause and fix it. Only a failure that doesn't reproduce locally (a timeout, a runner or network problem) can be left as flaky, with the local run that passes as evidence.",
+          "  In the summary, give each command you ran and its last output, failing or not.",
         ]
       : []),
     ...(conflicts.length
