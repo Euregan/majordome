@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   applyDiscussion,
+  applyReviewDiscussion,
+  postedComments,
   proposalFromClaude,
   proposalStarted,
+  ruleProposals,
   toProposal,
 } from "../proposal";
 
@@ -89,6 +92,7 @@ describe("applyDiscussion", () => {
       body,
       resolve: false,
       outcome,
+      guidelineIds: [],
     });
     const proposal = toProposal({
       summary: "Renamed the helper",
@@ -171,5 +175,122 @@ describe("applyDiscussion", () => {
         threadIds,
       ).proposal,
     ).toEqual(proposal);
+  });
+});
+
+describe("applyReviewDiscussion", () => {
+  const setup = () => {
+    const comment = (id: string, body: string) => ({
+      id,
+      path: "src/user.ts",
+      line: 12,
+      body,
+      removed: false,
+      guidelineIds: [],
+    });
+    const proposal = toProposal({
+      reviewEvent: "REQUEST_CHANGES",
+      reviewBody: "Two things",
+      reviewComments: [comment("a", "Rename this"), comment("b", "Add a test")],
+    });
+    return { comment, proposal };
+  };
+
+  it("replaces the comments Claude changed and keeps the others, the verdict and the top-level comment", () => {
+    const { comment, proposal } = setup();
+    const { answer, proposal: discussed } = applyReviewDiscussion(proposal, {
+      answer: "Reworded",
+      reviewComments: [comment("a", "Rename it to `owner`")],
+      reviewEvent: null,
+      reviewBody: null,
+    });
+    expect(answer).toBe("Reworded");
+    expect(discussed).toEqual({
+      ...proposal,
+      reviewComments: [
+        comment("a", "Rename it to `owner`"),
+        proposal.reviewComments[1],
+      ],
+    });
+  });
+
+  it("keeps a comment Claude drops as removed, so the user can bring it back", () => {
+    const { comment, proposal } = setup();
+    expect(
+      applyReviewDiscussion(proposal, {
+        answer: "Dropped",
+        reviewComments: [comment("b", "")],
+        reviewEvent: "APPROVE",
+        reviewBody: "One thing",
+      }).proposal,
+    ).toEqual({
+      ...proposal,
+      reviewEvent: "APPROVE",
+      reviewBody: "One thing",
+      reviewComments: [
+        proposal.reviewComments[0],
+        { ...proposal.reviewComments[1], removed: true },
+      ],
+    });
+  });
+
+  it("adds a new comment under an id of its own", () => {
+    const { comment, proposal } = setup();
+    const added = applyReviewDiscussion(proposal, {
+      answer: "Added",
+      reviewComments: [{ ...comment("a", "Also check null"), id: null }],
+      reviewEvent: null,
+      reviewBody: null,
+    }).proposal.reviewComments;
+    expect(added.map((c) => c.body)).toEqual([
+      "Rename this",
+      "Add a test",
+      "Also check null",
+    ]);
+    expect(["a", "b", ""]).not.toContain(added[2].id);
+  });
+});
+
+describe("postedComments", () => {
+  it("leaves out the comments the user removed and the empty ones", () => {
+    expect(
+      postedComments(
+        toProposal({
+          reviewComments: [
+            { path: "a.ts", line: 1, body: "Keep" },
+            { path: "a.ts", line: 2, body: "Drop", removed: true },
+            { path: "a.ts", line: 3, body: " " },
+          ],
+        }),
+      ).map((c) => c.body),
+    ).toEqual(["Keep"]);
+  });
+});
+
+describe("ruleProposals", () => {
+  it("reads the rules Claude proposes, without the ones missing a title or a text", () => {
+    expect(
+      ruleProposals({
+        rules: [
+          {
+            guidelineId: null,
+            title: " Lint ",
+            body: "Don't comment on lint issues: CI enforces them.",
+            everyRepository: true,
+            everyKind: false,
+          },
+          { guidelineId: "g1", title: "Empty", body: " " },
+        ],
+      }),
+    ).toEqual([
+      {
+        guidelineId: null,
+        title: "Lint",
+        body: "Don't comment on lint issues: CI enforces them.",
+        everyRepository: true,
+        everyKind: false,
+      },
+    ]);
+    expect(ruleProposals({ summary: "No rules" })).toEqual([]);
   });
 });

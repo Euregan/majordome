@@ -3,7 +3,11 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { query, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  query,
+  type Options,
+  type SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { db } from "../database";
 import type { Repository, Run, WorkItem } from "../generated/prisma";
 import {
@@ -16,7 +20,13 @@ import {
 } from "../git";
 import { DATA_DIR, contextDir, worktreeDir } from "../paths";
 import { lastReview, type PullSnapshot } from "../github/pulls";
-import { applyDiscussion, proposalFromClaude, toProposal } from "../proposal";
+import {
+  applyDiscussion,
+  applyReviewDiscussion,
+  proposalFromClaude,
+  ruleProposals,
+  toProposal,
+} from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
 import {
   BASE_RULES,
@@ -25,6 +35,10 @@ import {
   discussionTask,
   guidelinesFor,
   OUTPUT_SCHEMAS,
+  REMOVAL_SCHEMA,
+  removalTask,
+  REVIEW_DISCUSSION_SCHEMA,
+  reviewDiscussionTask,
 } from "./prompts";
 
 type ItemWithRepo = WorkItem & { repository: Repository };
@@ -145,11 +159,119 @@ const worktreeSpec = (item: ItemWithRepo): WorktreeSpec => {
 };
 
 /**
+ * What every run on an item shares. Claude Code files a session under its working directory,
+ * so resuming or forking one needs the directory it started in.
+ */
+const sessionOptions = async (item: ItemWithRepo, checkout: string | null) =>
+  ({
+    cwd: checkout ?? worktreeDir(item.id),
+    additionalDirectories: checkout
+      ? [worktreeDir(item.id), contextDir(item.id)]
+      : [contextDir(item.id)],
+    env: claudeEnv(),
+    model: (await getSetting(SETTINGS.claudeModel)) || undefined,
+    // bypassPermissions requires a non-root user, or IS_SANDBOX=1
+    permissionMode: "bypassPermissions",
+    allowDangerouslySkipPermissions: true,
+    // The repository's CLAUDE.md and .claude/settings.json, but not this machine's user settings
+    settingSources: ["project"],
+    systemPrompt: {
+      type: "preset",
+      preset: "claude_code",
+      append: [BASE_RULES, await guidelinesFor(item.kind, item.repositoryId)]
+        .filter(Boolean)
+        .join("\n\n"),
+    },
+    stderr: (data) => console.error(`[claude ${item.id}]`, data.trimEnd()),
+  }) satisfies Options;
+
+/** Stores the rules Claude proposes from the feedback a run was started with, for the user to save or dismiss */
+const proposeRules = async (item: ItemWithRepo, run: Run, output: unknown) => {
+  if (!run.feedback) return;
+  for (const rule of ruleProposals(output)) {
+    const guideline = rule.guidelineId
+      ? await db.guideline.findUnique({ where: { id: rule.guidelineId } })
+      : null;
+    if (guideline?.body.trim() === rule.body) continue;
+    await db.guidelineProposal.create({
+      data: {
+        runId: run.id,
+        guidelineId: guideline?.id,
+        title: rule.title,
+        body: rule.body,
+        // A rewrite keeps the scope the user gave the guideline
+        kind: guideline ? guideline.kind : rule.everyKind ? null : item.kind,
+        repositoryId: guideline
+          ? guideline.repositoryId
+          : rule.everyRepository
+            ? null
+            : item.repositoryId,
+      },
+    });
+  }
+};
+
+/**
+ * Turns the user's reason for removing an inline comment into a proposed rule, on a fork of the
+ * session behind the proposal: the session and the proposal stay as they are, so the user keeps
+ * reviewing meanwhile.
+ */
+export const learnFromRemoval = async (
+  item: ItemWithRepo,
+  run: Run,
+  sessionId: string,
+) => {
+  try {
+    let output: unknown = null;
+    let failure: string | null = null;
+    for await (const message of query({
+      prompt: removalTask(item, run),
+      options: {
+        ...(await sessionOptions(item, await localCheckout(item.repository))),
+        resume: sessionId,
+        forkSession: true,
+        disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
+        outputFormat: { type: "json_schema", schema: REMOVAL_SCHEMA },
+      },
+    })) {
+      if (message.type !== "result") continue;
+      await db.run.update({
+        where: { id: run.id },
+        data: { costUsd: message.total_cost_usd },
+      });
+      if (message.subtype === "success" && !message.is_error)
+        output = message.structured_output ?? null;
+      else failure = `Claude stopped: ${message.subtype}`;
+    }
+    if (!output) throw new Error(failure ?? "Claude returned nothing");
+    await proposeRules(item, run, output);
+    const { answer } = output as { answer?: unknown };
+    await db.run.update({
+      where: { id: run.id },
+      data: {
+        status: "SUCCEEDED",
+        finishedAt: new Date(),
+        answer: typeof answer === "string" ? answer : "",
+      },
+    });
+  } catch (error) {
+    await db.run.update({
+      where: { id: run.id },
+      data: {
+        status: "FAILED",
+        error: error instanceof Error ? error.message : String(error),
+        finishedAt: new Date(),
+      },
+    });
+  }
+};
+
+/**
  * Runs Claude Code on an item and stores its proposal. A run with feedback
  * resumes the previous session on the same worktree; any other run starts
- * from a clean checkout. A discussion, about a review thread or about the changes
- * to a file, resumes it too, and only changes the replies and the commit message
- * Claude returns in the proposal.
+ * from a clean checkout. A discussion, about a review thread, the changes to a file
+ * or an inline comment of the proposed review, resumes it too, and only changes what
+ * Claude returns of the proposal.
  */
 export const runClaude = async (
   item: ItemWithRepo,
@@ -158,7 +280,8 @@ export const runClaude = async (
 ) => {
   const abort = new AbortController();
   running.set(item.id, abort);
-  const discussing = run.threadId !== null || run.path !== null;
+  const discussing =
+    run.threadId !== null || run.path !== null || run.commentId !== null;
 
   try {
     const token = await getSetting(SETTINGS.githubToken);
@@ -180,7 +303,10 @@ export const runClaude = async (
           "The session behind this proposal is gone: run Claude again",
         );
       await log(run.id, "info", "Discussing the proposal");
-      prompt = discussionTask(item, run);
+      prompt =
+        item.kind === "REVIEW_REQUEST"
+          ? reviewDiscussionTask(item, run)
+          : discussionTask(item, run);
     } else if (resuming) {
       await log(run.id, "info", "Revising the previous proposal");
       prompt = [
@@ -221,8 +347,6 @@ export const runClaude = async (
       CLAUDE_BIN,
       "pnpm",
     ]);
-    const model = await getSetting(SETTINGS.claudeModel);
-    const guidelines = await guidelinesFor(item.kind, item.repositoryId);
 
     let sessionId: string | null = null;
     let output: unknown = null;
@@ -231,17 +355,9 @@ export const runClaude = async (
     for await (const message of query({
       prompt,
       options: {
-        cwd: checkout ?? cwd,
-        additionalDirectories: checkout
-          ? [cwd, contextDir(item.id)]
-          : [contextDir(item.id)],
+        ...(await sessionOptions(item, checkout)),
         abortController: abort,
-        env: claudeEnv(),
-        model: model || undefined,
         resume: resuming ? previousSessionId! : undefined,
-        // bypassPermissions requires a non-root user, or IS_SANDBOX=1
-        permissionMode: "bypassPermissions",
-        allowDangerouslySkipPermissions: true,
         disallowedTools: [
           ...GIT_DENYLIST,
           "Bash(gh:*)",
@@ -249,18 +365,14 @@ export const runClaude = async (
             ? ["Edit", "Write", "NotebookEdit"]
             : []),
         ],
-        // The repository's CLAUDE.md and .claude/settings.json, but not this machine's user settings
-        settingSources: ["project"],
-        systemPrompt: {
-          type: "preset",
-          preset: "claude_code",
-          append: [BASE_RULES, guidelines].filter(Boolean).join("\n\n"),
-        },
         outputFormat: {
           type: "json_schema",
-          schema: discussing ? DISCUSSION_SCHEMA : OUTPUT_SCHEMAS[item.kind],
+          schema: !discussing
+            ? OUTPUT_SCHEMAS[item.kind]
+            : item.kind === "REVIEW_REQUEST"
+              ? REVIEW_DISCUSSION_SCHEMA
+              : DISCUSSION_SCHEMA,
         },
-        stderr: (data) => console.error(`[claude ${item.id}]`, data.trimEnd()),
       },
     })) {
       if ("session_id" in message && message.session_id && !sessionId) {
@@ -298,12 +410,19 @@ export const runClaude = async (
       await git(cwd, ["reset", "-q", "--mixed", head]);
     }
 
+    await proposeRules(item, run, output);
+
     if (discussing) {
-      const { answer, proposal } = applyDiscussion(
-        toProposal(item.proposal),
-        output,
-        (item.snapshot as unknown as PullSnapshot).threads.map((t) => t.id),
-      );
+      const { answer, proposal } =
+        item.kind === "REVIEW_REQUEST"
+          ? applyReviewDiscussion(toProposal(item.proposal), output)
+          : applyDiscussion(
+              toProposal(item.proposal),
+              output,
+              (item.snapshot as unknown as PullSnapshot).threads.map(
+                (t) => t.id,
+              ),
+            );
       await log(run.id, "result", "Answered");
       await db.run.update({
         where: { id: run.id },

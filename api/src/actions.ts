@@ -12,7 +12,12 @@ import {
   submitReview,
 } from "./github/client";
 import type { IssueSnapshot } from "./linear/client";
-import { reviewMarks, toProposal, type Proposal } from "./proposal";
+import {
+  postedComments,
+  reviewMarks,
+  toProposal,
+  type Proposal,
+} from "./proposal";
 import { getSetting, SETTINGS } from "./settings";
 import { pollNow } from "./watcher";
 
@@ -39,7 +44,9 @@ const githubTeamSlug = (name: string) =>
 const inlineFallback = (proposal: Proposal) =>
   [
     proposal.reviewBody ?? "",
-    ...proposal.reviewComments.map((c) => `**${c.path}:${c.line}**\n${c.body}`),
+    ...postedComments(proposal).map(
+      (c) => `**${c.path}:${c.line}**\n${c.body}`,
+    ),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -102,7 +109,7 @@ export const approve = async (id: string) => {
         event: proposal.reviewEvent ?? "COMMENT",
         body: proposal.reviewBody ?? "",
         commitId: item.headSha,
-        comments: proposal.reviewComments.filter((c) => c.body.trim()),
+        comments: postedComments(proposal),
       };
       try {
         await submitReview(token, owner, name, Number(item.externalId), review);

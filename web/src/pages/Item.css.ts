@@ -91,6 +91,29 @@ globalStyle(`${runToggle}:hover:not(:disabled)`, {
   },
 });
 
+// The header of an inline comment of the proposed review: opens and closes it
+export const commentToggle = style({
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.small,
+  flex: 1,
+  minWidth: 0,
+  padding: `6px ${theme.spacing.small}`,
+  border: "none",
+  background: "none",
+  textAlign: "left",
+  // A row shrinking on press would look like it was moving
+  selectors: { "&:active:not(:disabled)": { transform: "none" } },
+});
+
+globalStyle(`${commentToggle}:hover:not(:disabled)`, {
+  "@media": {
+    "(hover: hover) and (pointer: fine)": {
+      background: theme.color.background.rowHover,
+    },
+  },
+});
+
 export const chevron = style({
   flexShrink: 0,
   color: theme.color.foreground.subtle,

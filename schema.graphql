@@ -80,6 +80,23 @@ type Guideline {
   updatedAt: Date!
 }
 
+"A rule Claude proposes after your feedback: a new guideline, or a rewrite of `guideline`. Gone once you save or dismiss it."
+type GuidelineProposal {
+  id: ID!
+  "The guideline it would rewrite; null when it would add one"
+  guideline: Guideline
+  title: String!
+  body: String!
+  "Applies to every kind of work when null"
+  kind: WorkItemKind
+  "Applies to every repository when null"
+  repository: Repository
+  "The run whose feedback led to it. A discussion turn has the id of its run."
+  runId: ID!
+  "The item that feedback was about"
+  workItem: WorkItem!
+}
+
 "What a reply does about the feedback it answers: FIXED in the code, ANSWERED without a code change, or DISMISSED (not acted on, the reply says why)"
 enum ReplyOutcome {
   FIXED
@@ -97,6 +114,8 @@ type Reply {
   resolve: Boolean!
   "Null on a proposal stored before outcomes were recorded"
   outcome: ReplyOutcome
+  "The guidelines Claude says it applied in this reply"
+  guidelineIds: [ID!]!
 }
 
 "A comment on one of your PRs, in a review thread or the conversation"
@@ -125,6 +144,12 @@ type ChangeDiscussion {
   turns: [DiscussionTurn!]!
 }
 
+"Your discussion with Claude about an inline comment of the review it proposes"
+type CommentDiscussion {
+  commentId: ID!
+  turns: [DiscussionTurn!]!
+}
+
 type ReviewThread {
   id: ID!
   path: String!
@@ -138,9 +163,15 @@ type ReviewThread {
 }
 
 type ReviewComment {
+  "Stable within the proposal, through edits and revisions"
+  id: ID!
   path: String!
   line: Int!
   body: String!
+  "Taken out of the review by you: never posted, kept so you can bring it back"
+  removed: Boolean!
+  "The guidelines Claude says it applied in this comment"
+  guidelineIds: [ID!]!
 }
 
 type Proposal {
@@ -152,6 +183,8 @@ type Proposal {
   reviewComments: [ReviewComment!]!
   prTitle: String
   prBody: String
+  "The guidelines Claude says it applied, beyond the ones its replies and inline comments carry"
+  guidelineIds: [ID!]!
 }
 
 type FileDiff {
@@ -225,6 +258,10 @@ type WorkItem {
   diffStat: DiffStat
   "Your discussions with Claude about its changes, by file, in the session behind the current proposal"
   changeDiscussions: [ChangeDiscussion!]!
+  "Your discussions with Claude about the inline comments of the review it proposes, by comment, in the session behind the current proposal"
+  commentDiscussions: [CommentDiscussion!]!
+  "The rules Claude proposes from your feedback on this item, until you save or dismiss them"
+  guidelineProposals: [GuidelineProposal!]!
   "What the pull request itself changes, against its base branch (empty for triage issues)"
   pullDiff: [FileDiff!]!
   worktreePath: String
@@ -244,12 +281,16 @@ input ReplyInput {
   body: String!
   resolve: Boolean!
   outcome: ReplyOutcome
+  guidelineIds: [ID!]!
 }
 
 input ReviewCommentInput {
+  id: ID!
   path: String!
   line: Int!
   body: String!
+  removed: Boolean!
+  guidelineIds: [ID!]!
 }
 
 input ProposalInput {
@@ -259,6 +300,7 @@ input ProposalInput {
   reviewEvent: ReviewEvent
   reviewBody: String
   reviewComments: [ReviewCommentInput!]!
+  guidelineIds: [ID!]!
   prTitle: String
   prBody: String
 }
@@ -270,6 +312,8 @@ type Query {
   availableRepositories(search: String): [String!]!
   linearTeams: [LinearTeam!]!
   guidelines: [Guideline!]!
+  "The rules Claude proposes from your feedback on any item, until you save or dismiss them"
+  guidelineProposals: [GuidelineProposal!]!
   "Open items first. Closed and done items are included when `all` is true"
   workItems(all: Boolean): [WorkItem!]!
   workItem(id: ID!): WorkItem
@@ -311,6 +355,15 @@ type Mutation {
     enabled: Boolean!
   ): Guideline!
   deleteGuideline(id: ID!): Boolean!
+  "Saves a rule Claude proposed, as you edited it: adds the guideline, or rewrites the one it is about"
+  saveGuidelineProposal(
+    id: ID!
+    title: String!
+    body: String!
+    kind: WorkItemKind
+    repositoryId: ID
+  ): Guideline!
+  dismissGuidelineProposal(id: ID!): Boolean!
 
   "Polls GitHub and Linear now"
   refresh: Boolean!
@@ -330,6 +383,10 @@ type Mutation {
     hunk: String
     message: String!
   ): WorkItem!
+  "Sends a message about an inline comment of the review Claude proposes, in the session behind the proposal. Claude answers, and can change the review."
+  discussComment(id: ID!, commentId: ID!, message: String!): WorkItem!
+  "Tells Claude why you removed an inline comment from the review it proposes. It proposes a rule when the reason is one, without holding up your review."
+  explainRemoval(id: ID!, commentId: ID!, why: String!): WorkItem!
   "Saves the user's edits to the proposal"
   updateProposal(id: ID!, proposal: ProposalInput!): WorkItem!
   "Takes one hunk out of the proposed changes to your PR. `hunk` is its text in the file's patch, from its @@ line on."

@@ -40,7 +40,7 @@ import {
   setSetting,
   SETTINGS,
 } from "../settings";
-import { discuss, latestSession } from "../scheduler";
+import { discuss, explainRemoval, latestSession } from "../scheduler";
 import { addItem, OUTDATED, pollNow, queueRun, removeItem } from "../watcher";
 
 const connections = async () => {
@@ -119,6 +119,12 @@ const discussionRuns = async (workItemId: string) => {
       })
     : [];
 };
+
+/** Tells the item's page about a change to the rules proposed on it */
+const proposalChanged = async (runId: string) =>
+  itemPageChanged(
+    (await db.run.findUniqueOrThrow({ where: { id: runId } })).workItemId,
+  );
 
 const discussionTurn = (run: Run) => ({
   id: run.id,
@@ -239,6 +245,33 @@ const { listener, subscriptionServer } = server()({
           .map(discussionTurn),
       }));
     },
+    // A comment's id is only ever in the proposal it was written for, so these need no session to tell them apart:
+    // the user's reasons for removing comments are runs with no session of their own
+    commentDiscussions: async (item) => {
+      if (item.kind !== "REVIEW_REQUEST") return [];
+      const runs = await db.run.findMany({
+        where: { workItemId: item.id, commentId: { not: null } },
+        orderBy: { startedAt: "asc" },
+      });
+      const commentIds = new Set(
+        runs.flatMap((run) => (run.commentId === null ? [] : [run.commentId])),
+      );
+      return [...commentIds].map((commentId) => ({
+        commentId,
+        turns: runs
+          .filter((run) => run.commentId === commentId)
+          .map(discussionTurn),
+      }));
+    },
+    guidelineProposals: (item) =>
+      db.guidelineProposal.findMany({
+        where: { run: { workItemId: item.id } },
+        orderBy: { createdAt: "asc" },
+        include: {
+          guideline: { include: { repository: true } },
+          repository: true,
+        },
+      }),
     newComments: async (item) => {
       if (item.kind !== "AUTHORED_PR") return [];
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
@@ -287,6 +320,14 @@ const { listener, subscriptionServer } = server()({
   Connections: {},
   LinearTeam: {},
   Guideline: {},
+  GuidelineProposal: {
+    workItem: (proposal) =>
+      db.workItem.findFirstOrThrow({
+        where: { runs: { some: { id: proposal.runId } } },
+        include: { repository: true },
+      }),
+  },
+  CommentDiscussion: {},
   Reply: {},
   ReviewComment: {},
   PullComment: {},
@@ -316,6 +357,14 @@ const { listener, subscriptionServer } = server()({
       db.guideline.findMany({
         orderBy: { createdAt: "asc" },
         include: { repository: true },
+      }),
+    guidelineProposals: () =>
+      db.guidelineProposal.findMany({
+        orderBy: { createdAt: "asc" },
+        include: {
+          guideline: { include: { repository: true } },
+          repository: true,
+        },
       }),
     workItems: (args) => workItems(args?.all),
     workItem: ({ id }) => findWorkItem(id),
@@ -459,6 +508,32 @@ const { listener, subscriptionServer } = server()({
       await db.guideline.delete({ where: { id } });
       return true;
     },
+    saveGuidelineProposal: async ({ id, title, body, kind, repositoryId }) => {
+      const proposal = await db.guidelineProposal.findUniqueOrThrow({
+        where: { id },
+      });
+      const data = {
+        title,
+        body,
+        kind: kind ?? null,
+        repositoryId: repositoryId || null,
+      };
+      const guideline = proposal.guidelineId
+        ? await db.guideline.update({
+            where: { id: proposal.guidelineId },
+            data,
+            include: { repository: true },
+          })
+        : await db.guideline.create({ data, include: { repository: true } });
+      await db.guidelineProposal.delete({ where: { id } });
+      await proposalChanged(proposal.runId);
+      return guideline;
+    },
+    dismissGuidelineProposal: async ({ id }) => {
+      const proposal = await db.guidelineProposal.delete({ where: { id } });
+      await proposalChanged(proposal.runId);
+      return true;
+    },
 
     refresh: async () => {
       await pollNow();
@@ -487,6 +562,14 @@ const { listener, subscriptionServer } = server()({
     },
     discuss: async ({ id, threadId, message }) => {
       await discuss(id, { threadId }, message);
+      return workItem(id);
+    },
+    discussComment: async ({ id, commentId, message }) => {
+      await discuss(id, { commentId }, message);
+      return workItem(id);
+    },
+    explainRemoval: async ({ id, commentId, why }) => {
+      await explainRemoval(id, commentId, why);
       return workItem(id);
     },
     discussChange: async ({ id, path, hunk, message }) => {

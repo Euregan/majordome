@@ -18,7 +18,7 @@ import {
 } from "../github/pulls";
 import type { IssueSnapshot } from "../linear/client";
 import { contextDir, worktreeDir } from "../paths";
-import { toProposal } from "../proposal";
+import { postedComments, toProposal } from "../proposal";
 
 const quote = (text: string) =>
   text
@@ -97,7 +97,7 @@ export const guidelinesFor = async (
   return [
     "# The user's guidelines",
     "Follow these guidelines from the user. They take precedence over your defaults.",
-    ...guidelines.map((g) => `\n## ${g.title}\n${g.body.trim()}`),
+    ...guidelines.map((g) => `\n## ${g.title} [${g.id}]\n${g.body.trim()}`),
   ].join("\n");
 };
 
@@ -112,9 +112,49 @@ Hard rules:
 - Never post anything to GitHub or Linear yourself. Replies and reviews go in your final structured output.
 - Keep changes focused on the task. Run the project's tests, linters or type checks for what you touched when that's practical.
 - Write replies and review comments as the user would: in the first person, concise, no mention of being an AI or of Majordome.
+
+# The user's guidelines, and learning new ones
+Each of the user's guidelines, when there are any below, has an id in brackets after its title.
+- In guidelineIds, give the ids of the guidelines that changed what you wrote or did: on the reply or inline comment a guideline shaped, or on the proposal itself for anything else. Leave out the guidelines you only read. The user follows these ids from a comment they disagree with to the guideline to fix, so be accurate.
+- In rules, propose guidelines from the user's feedback. Feedback is what the user tells you about your work: a request to revise, a message in a discussion, their reason for removing a comment. A first run has none: return an empty list.
+  Propose a rule only when the feedback is a durable preference, one that would change how you handle other pull requests or issues. Feedback that only makes sense for this one is not a rule.
+  Write the rule for a future run that knows nothing about this work: a general instruction, with the reason when the user gave one, and no reference to this pull request or issue. Give it a title of a few words.
+  When one of the user's guidelines already covers the subject, return its id with its full new text instead of a new rule, keeping what still holds in it. The user sees the old and new text and decides.
+  Set everyRepository only for a preference that is not about this codebase, and everyKind only for one that applies beyond this kind of work (reviewing others' pull requests, updating the user's own, fixing issues).
 `.trim();
 
 type Schema = Record<string, unknown>;
+
+const guidelineIds = {
+  type: "array",
+  items: { type: "string" },
+  description: "Ids of the user's guidelines that shaped this",
+};
+
+const rules = {
+  type: "array",
+  description:
+    "Rules to propose from the user's feedback; empty when there is no feedback or none of it is a durable preference",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["guidelineId", "title", "body", "everyRepository", "everyKind"],
+    properties: {
+      guidelineId: {
+        type: ["string", "null"],
+        description:
+          "Id of the existing guideline this rewrites, or null for a new one",
+      },
+      title: { type: "string" },
+      body: {
+        type: "string",
+        description: "The full text of the guideline (markdown)",
+      },
+      everyRepository: { type: "boolean" },
+      everyKind: { type: "boolean" },
+    },
+  },
+};
 
 const replyFields = {
   context: {
@@ -138,7 +178,14 @@ const replyFields = {
 const replySchema: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["threadId", "context", "body", "resolve", "outcome"],
+  required: [
+    "threadId",
+    "context",
+    "body",
+    "resolve",
+    "outcome",
+    "guidelineIds",
+  ],
   properties: {
     threadId: {
       type: ["string", "null"],
@@ -146,15 +193,29 @@ const replySchema: Schema = {
         "Review thread id (PRRT_...) to reply to, or null for a top-level PR comment",
     },
     ...replyFields,
+    guidelineIds,
   },
+};
+
+const reviewCommentFields = {
+  path: { type: "string" },
+  line: {
+    type: "integer",
+    description:
+      "Line number in the new version of the file; must be part of the PR's diff",
+  },
+  body: { type: "string" },
+  guidelineIds,
 };
 
 export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
   AUTHORED_PR: {
     type: "object",
     additionalProperties: false,
-    required: ["summary", "commitMessage", "replies"],
+    required: ["summary", "commitMessage", "replies", "guidelineIds", "rules"],
     properties: {
+      guidelineIds,
+      rules,
       summary: {
         type: "string",
         description: "What you did and why, for the user (markdown)",
@@ -170,8 +231,17 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
   REVIEW_REQUEST: {
     type: "object",
     additionalProperties: false,
-    required: ["summary", "reviewEvent", "reviewBody", "reviewComments"],
+    required: [
+      "summary",
+      "reviewEvent",
+      "reviewBody",
+      "reviewComments",
+      "guidelineIds",
+      "rules",
+    ],
     properties: {
+      guidelineIds,
+      rules,
       summary: {
         type: "string",
         description:
@@ -190,16 +260,8 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["path", "line", "body"],
-          properties: {
-            path: { type: "string" },
-            line: {
-              type: "integer",
-              description:
-                "Line number in the new version of the file; must be part of the PR's diff",
-            },
-            body: { type: "string" },
-          },
+          required: ["path", "line", "body", "guidelineIds"],
+          properties: reviewCommentFields,
         },
       },
     },
@@ -207,8 +269,17 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
   TRIAGE_ISSUE: {
     type: "object",
     additionalProperties: false,
-    required: ["summary", "commitMessage", "prTitle", "prBody"],
+    required: [
+      "summary",
+      "commitMessage",
+      "prTitle",
+      "prBody",
+      "guidelineIds",
+      "rules",
+    ],
     properties: {
+      guidelineIds,
+      rules,
       summary: {
         type: "string",
         description:
@@ -230,8 +301,9 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
 export const DISCUSSION_SCHEMA: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["answer", "replies", "commitMessage"],
+  required: ["answer", "replies", "commitMessage", "rules"],
   properties: {
+    rules,
     answer: {
       type: "string",
       description:
@@ -260,7 +332,111 @@ export const DISCUSSION_SCHEMA: Schema = {
   },
 };
 
+/** The output of a discussion about an inline comment of the review Claude proposed */
+export const REVIEW_DISCUSSION_SCHEMA: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["answer", "reviewComments", "reviewEvent", "reviewBody", "rules"],
+  properties: {
+    answer: {
+      type: "string",
+      description:
+        "Your answer to the user, for them only: what you think, and what you changed in the review (markdown)",
+    },
+    reviewComments: {
+      type: "array",
+      description:
+        "The inline comments that should change, each replacing the one with its id, and the ones to add. Leave out the ones that stay as they are.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "path", "line", "body", "guidelineIds"],
+        properties: {
+          id: {
+            type: ["string", "null"],
+            description:
+              "Id of the comment to replace, or null to add one. An empty body drops the comment.",
+          },
+          ...reviewCommentFields,
+        },
+      },
+    },
+    reviewEvent: {
+      type: ["string", "null"],
+      enum: ["COMMENT", "APPROVE", "REQUEST_CHANGES", null],
+      description: "The new verdict, or null to keep the current one",
+    },
+    reviewBody: {
+      type: ["string", "null"],
+      description: "The new top-level comment, or null to keep the current one",
+    },
+    rules,
+  },
+};
+
+/** The output of the run that only turns the user's reason for removing an inline comment into a rule */
+export const REMOVAL_SCHEMA: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["answer", "rules"],
+  properties: {
+    answer: {
+      type: "string",
+      description:
+        "One or two sentences for the user: the rule you propose, or why their reason is not a rule",
+    },
+    rules,
+  },
+};
+
 type ItemWithRepo = WorkItem & { repository: Repository };
+
+const reviewComment = (item: ItemWithRepo, commentId: string | null) => {
+  const comment = toProposal(item.proposal).reviewComments.find(
+    (c) => c.id === commentId,
+  );
+  if (!comment)
+    throw new Error("This comment is no longer part of the proposed review");
+  return comment;
+};
+
+/** The user's message about an inline comment of the review Claude proposed, sent in the session that prepared it */
+export const reviewDiscussionTask = (item: ItemWithRepo, run: Run) => {
+  const proposal = toProposal(item.proposal);
+  const comment = reviewComment(item, run.commentId);
+  return [
+    `The user wants to discuss this inline comment of the review you proposed, on ${comment.path}:${comment.line} (id ${comment.id}):`,
+    quote(comment.body),
+    "",
+    `The review as it will be submitted (the user may have edited or removed some of what you wrote): ${proposal.reviewEvent ?? "COMMENT"}, with this top-level comment:`,
+    quote(proposal.reviewBody?.trim() || "(none)"),
+    "and these inline comments:",
+    ...postedComments(proposal).map(
+      (c) => `\n${c.id} on ${c.path}:${c.line}:\n${quote(c.body)}`,
+    ),
+    "",
+    "The user's message:",
+    (run.feedback ?? "").trim(),
+    "",
+    "Answer them, and return what should change in the review. If you need more from the user, ask in your answer: they can write back.",
+    "Do not modify any file.",
+  ].join("\n");
+};
+
+/** The user's reason for removing an inline comment from the review Claude proposed */
+export const removalTask = (item: ItemWithRepo, run: Run) => {
+  const comment = reviewComment(item, run.commentId);
+  return [
+    `The user removed this inline comment from the review you proposed, on ${comment.path}:${comment.line}:`,
+    quote(comment.body),
+    "",
+    "Their reason:",
+    (run.feedback ?? "").trim(),
+    "",
+    "The comment is gone and the review is theirs to finish: investigate nothing and change nothing.",
+    "Only decide whether their reason is a durable preference, and return the rule to propose if it is.",
+  ].join("\n");
+};
 
 const threadLocation = (thread: { path: string; line: number | null }) =>
   `${thread.path}${thread.line ? `:${thread.line}` : ""}`;

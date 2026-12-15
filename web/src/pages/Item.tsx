@@ -3,7 +3,6 @@ import { Link } from "wouter";
 import {
   ArrowLeft,
   BellDot,
-  BookPlus,
   Check,
   CheckCheck,
   ChevronRight,
@@ -24,7 +23,9 @@ import {
   useApprovePullMutation,
   useRemoveItemMutation,
   useRunItemMutation,
-  useSaveGuidelineMutation,
+  useDiscussCommentMutation,
+  useExplainRemovalMutation,
+  useGuidelinesQuery,
   useUpdateProposalMutation,
   useWorkItemQuery,
   useWorkItemSubscription,
@@ -32,7 +33,7 @@ import {
 } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Discussion } from "../components/Discussion";
-import { GuidelineEditor } from "../components/GuidelineEditor";
+import { RuleChips, RuleProposal } from "../components/Rules";
 import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
@@ -62,13 +63,25 @@ type Draft = {
     body: string;
     resolve: boolean;
     outcome: ReplyOutcome | null;
+    guidelineIds: Array<string>;
   }>;
   reviewEvent: ReviewEvent;
   reviewBody: string;
-  reviewComments: Array<{ path: string; line: number; body: string }>;
+  reviewComments: Array<{
+    id: string;
+    path: string;
+    line: number;
+    body: string;
+    removed: boolean;
+    guidelineIds: Array<string>;
+  }>;
   prTitle: string;
   prBody: string;
+  guidelineIds: Array<string>;
 };
+
+const posted = (comments: Draft["reviewComments"]) =>
+  comments.filter((comment) => !comment.removed);
 
 const RECENT_RUNS = 3;
 
@@ -103,7 +116,7 @@ const ChangeSize = ({
       )}
       {kind === "REVIEW_REQUEST" && (
         <span className={ui.subtle}>
-          {reviewSize(draft.reviewEvent, draft.reviewComments.length)}
+          {reviewSize(draft.reviewEvent, posted(draft.reviewComments).length)}
         </span>
       )}
     </div>
@@ -394,12 +407,48 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
         proposal: [
           "summary",
           "commitMessage",
-          { replies: ["threadId", "context", "body", "resolve", "outcome"] },
+          {
+            replies: [
+              "threadId",
+              "context",
+              "body",
+              "resolve",
+              "outcome",
+              "guidelineIds",
+            ],
+          },
           "reviewEvent",
           "reviewBody",
-          { reviewComments: ["path", "line", "body"] },
+          {
+            reviewComments: [
+              "id",
+              "path",
+              "line",
+              "body",
+              "removed",
+              "guidelineIds",
+            ],
+          },
           "prTitle",
           "prBody",
+          "guidelineIds",
+        ],
+      },
+      {
+        commentDiscussions: [
+          "commentId",
+          { turns: ["id", "message", "answer", "status", "error"] },
+        ],
+      },
+      {
+        guidelineProposals: [
+          "id",
+          "title",
+          "body",
+          "kind",
+          "runId",
+          { repository: ["id", "owner", "name"] },
+          { guideline: ["title", "body"] },
         ],
       },
       {
@@ -452,6 +501,19 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
   const [discardHunk] = useDiscardHunkMutation(["id"]);
   const [discuss] = useDiscussMutation(["id"]);
   const [discussChange] = useDiscussChangeMutation(["id"]);
+  const [discussComment] = useDiscussCommentMutation(["id"]);
+  const [explainRemoval] = useExplainRemovalMutation(["id"]);
+  const [, , guidelines, refetchGuidelines] = useGuidelinesQuery(
+    [
+      "id",
+      "title",
+      "body",
+      "kind",
+      "enabled",
+      { repository: ["id", "owner", "name"] },
+    ],
+    { fetchPolicy: "cache-and-network" },
+  );
   // The hunk picked in the changes for the next message about its file
   const [about, setAbout] = useState<{ path: string; hunk: string } | null>(
     null,
@@ -463,9 +525,8 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [feedbackAsGuideline, setFeedbackAsGuideline] = useState(false);
-  const [addingGuideline, setAddingGuideline] = useState(false);
-  const [saveGuideline] = useSaveGuidelineMutation(["id"]);
+  // The inline comments the user opened or closed themselves; the others are open unless removed
+  const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
 
   const proposal = item?.proposal;
   useEffect(() => {
@@ -481,6 +542,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
             reviewComments: proposal.reviewComments.map((c) => ({ ...c })),
             prTitle: proposal.prTitle ?? "",
             prBody: proposal.prBody ?? "",
+            guidelineIds: proposal.guidelineIds,
           }
         : null,
     );
@@ -582,11 +644,43 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
     item.status === "APPLYING";
   const canEdit = ready && !approving;
   // The proposal stays on screen while Claude answers, so the discussion and what it changes stay in view
-  const discussing = [
+  const commentTurns = (commentId: string) =>
+    item.commentDiscussions.find(
+      (discussion) => discussion.commentId === commentId,
+    )?.turns ?? [];
+  const turns = [
     ...item.threads.flatMap((thread) => thread.discussion),
     ...item.changeDiscussions.flatMap((discussion) => discussion.turns),
-  ].some((turn) => turn.status === "RUNNING");
+    ...(draft?.reviewComments ?? []).flatMap((comment) =>
+      commentTurns(comment.id),
+    ),
+  ];
+  // Telling Claude why a comment was removed leaves the item ready: only a discussion holds it
+  const discussing =
+    item.status === "RUNNING" &&
+    turns.some((turn) => turn.status === "RUNNING");
   const runs = item.runs;
+
+  const ruleProposals = (proposals: typeof item.guidelineProposals) =>
+    proposals.map((proposal) => (
+      <RuleProposal
+        key={proposal.id}
+        proposal={proposal}
+        onDone={refetchGuidelines}
+      />
+    ));
+  // A rule sits under the answer it came with; the others came from a revision
+  const rulesAfter = (turnId: string) =>
+    ruleProposals(
+      item.guidelineProposals.filter((proposal) => proposal.runId === turnId),
+    );
+  const ruleChips = (ids: Array<string>) => (
+    <RuleChips
+      ids={ids}
+      guidelines={guidelines ?? []}
+      onSaved={refetchGuidelines}
+    />
+  );
   const otherReplies = (draft?.replies ?? []).flatMap((reply, index) =>
     item.threads.some((thread) => thread.id === reply.threadId) ? [] : [index],
   );
@@ -609,6 +703,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
             </Suspense>
           )}
           disabled={!canEdit || saving || discarding}
+          after={rulesAfter}
           onSend={async (message) => {
             if (dirty) await save();
             await discussChange({ id, path, hunk: hunk ?? undefined, message });
@@ -633,6 +728,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
           })
         }
       />
+      {ruleChips(replies[index].guidelineIds)}
       <div className={ui.row}>
         {replies[index].threadId && (
           <label className={ui.row} style={{ fontSize: 14 }}>
@@ -764,6 +860,11 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
         {approvePullError && (
           <p className={ui.error}>{approvePullError.message}</p>
         )}
+        {ruleProposals(
+          item.guidelineProposals.filter(
+            (proposal) => !turns.some((turn) => turn.id === proposal.runId),
+          ),
+        )}
 
         <div className={ui.row}>
           {busy ? (
@@ -813,31 +914,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
               </span>
             </button>
           )}
-          <button onClick={() => setAddingGuideline(!addingGuideline)}>
-            <span className={ui.row}>
-              <BookPlus size={14} /> Add guideline
-            </span>
-          </button>
         </div>
-        {addingGuideline && (
-          <div className={ui.stack}>
-            <p className={ui.subtle}>
-              Applies to future runs. Scoped to {item.repository.owner}/
-              {item.repository.name} and this kind of work; widen it if it's a
-              general rule.
-            </p>
-            <GuidelineEditor
-              initial={{
-                title: "",
-                body: "",
-                kind: item.kind,
-                repositoryId: item.repository.id,
-                enabled: true,
-              }}
-              onDone={() => setAddingGuideline(false)}
-            />
-          </div>
-        )}
         {item.worktreePath && item.diff.length > 0 && (
           <p className={ui.subtle}>
             Worktree: <span className={ui.mono}>{item.worktreePath}</span>{" "}
@@ -862,6 +939,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
         <section className={ui.card}>
           <h2>Claude's summary</h2>
           <Markdown>{draft.summary}</Markdown>
+          {ruleChips(draft.guidelineIds)}
 
           {item.kind !== "REVIEW_REQUEST" && (
             <label className={ui.field}>
@@ -969,6 +1047,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                       <Discussion
                         turns={thread.discussion}
                         disabled={!canEdit || saving || discarding}
+                        after={rulesAfter}
                         onSend={async (message) => {
                           // Claude reads the reply as saved, and its changes replace the draft
                           if (dirty) await save();
@@ -1029,47 +1108,111 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                 />
               </label>
               <h3 style={{ fontSize: 15 }}>
-                Inline comments ({draft.reviewComments.length})
+                Inline comments ({posted(draft.reviewComments).length})
               </h3>
-              {draft.reviewComments.map((comment, index) => (
-                <div key={index} className={`${ui.stack} ${ui.quote}`}>
-                  <div className={`${ui.mono} ${ui.subtle}`}>
-                    {comment.path}:{comment.line}
+              {draft.reviewComments.map((comment) => {
+                const change = (to: Partial<typeof comment>) =>
+                  edit({
+                    reviewComments: draft.reviewComments.map((c) =>
+                      c.id === comment.id ? { ...c, ...to } : c,
+                    ),
+                  });
+                const open = openComments[comment.id] ?? !comment.removed;
+                const setOpen = (to: boolean) =>
+                  setOpenComments({ ...openComments, [comment.id]: to });
+                return (
+                  <div key={comment.id} className={`${ui.stack} ${ui.quote}`}>
+                    <div className={ui.spread}>
+                      <button
+                        className={css.commentToggle}
+                        aria-expanded={open}
+                        onClick={() => setOpen(!open)}
+                      >
+                        <ChevronRight
+                          size={14}
+                          className={open ? css.chevronOpen : css.chevron}
+                        />
+                        <span className={`${ui.mono} ${ui.subtle}`}>
+                          {comment.path}:{comment.line}
+                        </span>
+                        {comment.removed && (
+                          <span className={ui.badge}>Removed</span>
+                        )}
+                        {!open && (
+                          <span className={`${ui.subtle} ${css.ellipsis}`}>
+                            {comment.body.trim().split("\n")[0]}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        disabled={!canEdit}
+                        onClick={() => {
+                          change({ removed: !comment.removed });
+                          // Stays open as it is removed, for the reason to be asked right there
+                          setOpen(true);
+                        }}
+                      >
+                        {comment.removed ? "Restore" : "Remove"}
+                      </button>
+                    </div>
+                    {open && (
+                      <>
+                        {comment.removed ? (
+                          <p className={`${ui.prose} ${ui.subtle}`}>
+                            {comment.body}
+                          </p>
+                        ) : (
+                          <textarea
+                            className={ui.textarea}
+                            value={comment.body}
+                            disabled={!canEdit}
+                            onChange={(e) => change({ body: e.target.value })}
+                          />
+                        )}
+                        {ruleChips(comment.guidelineIds)}
+                        <Discussion
+                          // Removing a comment asks why right away, where a kept one waits to be asked about
+                          key={String(comment.removed)}
+                          turns={commentTurns(comment.id)}
+                          startOpen={comment.removed}
+                          placeholder={
+                            comment.removed
+                              ? "Why? If it's how you want reviews done, Claude proposes a rule"
+                              : "Ask Claude why, or tell it what to change in the review"
+                          }
+                          disabled={!canEdit || saving}
+                          after={rulesAfter}
+                          onSend={async (message) => {
+                            // Claude reads the review as saved
+                            if (dirty) await save();
+                            await (comment.removed
+                              ? explainRemoval({
+                                  id,
+                                  commentId: comment.id,
+                                  why: message,
+                                })
+                              : discussComment({
+                                  id,
+                                  commentId: comment.id,
+                                  message,
+                                }));
+                          }}
+                        />
+                      </>
+                    )}
                   </div>
-                  <textarea
-                    className={ui.textarea}
-                    value={comment.body}
-                    disabled={!canEdit}
-                    onChange={(e) =>
-                      edit({
-                        reviewComments: draft.reviewComments.map((c, i) =>
-                          i === index ? { ...c, body: e.target.value } : c,
-                        ),
-                      })
-                    }
-                  />
-                  <div>
-                    <button
-                      disabled={!canEdit}
-                      onClick={() =>
-                        edit({
-                          reviewComments: draft.reviewComments.filter(
-                            (_, i) => i !== index,
-                          ),
-                        })
-                      }
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
           {ready && (
             <div className={ui.stack}>
               <h3 style={{ fontSize: 15 }}>Ask Claude to revise</h3>
+              <p className={ui.subtle}>
+                When what you ask is how you want this done every time, Claude
+                proposes a rule with its revision.
+              </p>
               <textarea
                 className={ui.textarea}
                 placeholder="e.g. Don't change the API, fix it in the client instead"
@@ -1079,39 +1222,17 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
               <div className={ui.row}>
                 <button
                   disabled={!feedback.trim() || starting}
-                  onClick={async () => {
-                    if (feedbackAsGuideline) {
-                      const firstLine = feedback.trim().split("\n")[0];
-                      await saveGuideline({
-                        title:
-                          firstLine.length > 60
-                            ? `${firstLine.slice(0, 57)}…`
-                            : firstLine,
-                        body: feedback.trim(),
-                        repositoryId: item.repository.id,
-                        enabled: true,
-                      }).catch(() => undefined);
-                    }
-                    await runItem({ id, feedback })
+                  onClick={() =>
+                    runItem({ id, feedback })
                       .then(() => {
                         setFeedback("");
-                        setFeedbackAsGuideline(false);
                         setDirty(false);
                       })
-                      .catch(() => undefined);
-                  }}
+                      .catch(() => undefined)
+                  }
                 >
                   Revise
                 </button>
-                <label className={ui.row} style={{ fontSize: 14 }}>
-                  <input
-                    type="checkbox"
-                    checked={feedbackAsGuideline}
-                    onChange={(e) => setFeedbackAsGuideline(e.target.checked)}
-                  />
-                  Also save as a guideline for {item.repository.owner}/
-                  {item.repository.name}
-                </label>
               </div>
             </div>
           )}
@@ -1165,9 +1286,9 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       {item.kind === "REVIEW_REQUEST" && (
         // Remounted after each run, which may have reviewed a newer head
         <PullRequestDiff
-          key={runs[0]?.id ?? "none"}
+          key={runs.find((run) => run.sessionId)?.id ?? "none"}
           id={id}
-          comments={draft?.reviewComments ?? []}
+          comments={posted(draft?.reviewComments ?? [])}
         />
       )}
 

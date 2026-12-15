@@ -17,6 +17,8 @@ The item you open shows beside the inbox list. `j`/`k` move between items, `e` t
 
 **Guidelines** (web app → Guidelines) are appended to Claude Code's system prompt, on top of each repository's own `CLAUDE.md`. Scope each one to all work or one kind (my PRs / reviews / triage), and to all repositories or one.
 
+You rarely write them by hand. When your feedback on a proposal (a revision request, a message in a discussion, your reason for removing a review comment) is how you want things done every time, Claude proposes a rule with its answer: a new guideline, or a rewrite of one you have, saved only when you click. Each reply and inline comment shows the guidelines Claude applied to it, and each of those opens for editing right there.
+
 ## Running it
 
 ```sh

@@ -1,6 +1,7 @@
 import { db } from "./database";
-import { runClaude, runningCount } from "./claude/run";
+import { learnFromRemoval, runClaude, runningCount } from "./claude/run";
 import type { PullSnapshot } from "./github/pulls";
+import { toProposal } from "./proposal";
 import { getNumberSetting, SETTINGS } from "./settings";
 
 /** The run whose Claude Code session the current proposal comes from: revisions and discussions resume it */
@@ -60,19 +61,41 @@ export const wakeScheduler = () => {
   void tick();
 };
 
-/** What a discussion is about: a review thread, or the changes to a file and one of their hunks (none on a follow-up) */
-type Subject = { threadId: string } | { path: string; hunk: string | null };
+/**
+ * What a discussion is about: a review thread on the user's PR, the changes to one of its files and
+ * one of their hunks (none on a follow-up), or an inline comment of the review proposed for someone else's
+ */
+type Subject =
+  | { threadId: string }
+  | { path: string; hunk: string | null }
+  | { commentId: string };
+
+const commentLocation = (proposal: unknown, commentId: string) => {
+  const comment = toProposal(proposal).reviewComments.find(
+    (c) => c.id === commentId,
+  );
+  if (!comment)
+    throw new Error("This comment is no longer part of the proposed review");
+  return `${comment.path}:${comment.line}`;
+};
 
 /** Where a discussion is, for its run's trigger */
-const location = (snapshot: PullSnapshot, subject: Subject) => {
+const location = (
+  item: { snapshot: unknown; proposal: unknown },
+  subject: Subject,
+) => {
+  if ("commentId" in subject)
+    return commentLocation(item.proposal, subject.commentId);
   if (!("threadId" in subject)) return subject.path;
-  const thread = snapshot.threads.find((t) => t.id === subject.threadId);
+  const thread = (item.snapshot as unknown as PullSnapshot).threads.find(
+    (t) => t.id === subject.threadId,
+  );
   if (!thread) throw new Error("This thread is no longer on the PR");
   return `${thread.path}${thread.line ? `:${thread.line}` : ""}`;
 };
 
 /**
- * Sends the user's message about their PR's proposal to Claude, resuming its session.
+ * Sends the user's message about a proposal to Claude, resuming its session.
  * It starts right away rather than waiting for a free slot: the user is waiting for the answer.
  */
 export const discuss = async (
@@ -85,9 +108,9 @@ export const discuss = async (
     where: { id },
     include: { repository: true },
   });
-  if (item.kind !== "AUTHORED_PR")
-    throw new Error("Only proposals for your own PRs can be discussed");
-  const where = location(item.snapshot as unknown as PullSnapshot, subject);
+  if (item.kind !== ("commentId" in subject ? "REVIEW_REQUEST" : "AUTHORED_PR"))
+    throw new Error("This proposal has nothing like that to discuss");
+  const where = location(item, subject);
   const session = await latestSession(id);
   if (!session) throw new Error("Claude has no session on this PR yet");
   // Claimed in one statement, so two messages sent at once can't both resume the session
@@ -110,12 +133,44 @@ export const discuss = async (
   void runClaude(item, run, session.sessionId).finally(wakeScheduler);
 };
 
+/**
+ * Tells Claude why the user removed an inline comment from the review it proposed, for it to
+ * propose a rule. The item stays ready: the user is in the middle of the review.
+ */
+export const explainRemoval = async (
+  id: string,
+  commentId: string,
+  why: string,
+) => {
+  if (!why.trim()) throw new Error("Say why first");
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  const session = await latestSession(id);
+  if (!session?.sessionId)
+    throw new Error("Claude has no session on this PR yet");
+  const run = await db.run.create({
+    data: {
+      workItemId: id,
+      commentId,
+      trigger: `Removed the comment on ${commentLocation(item.proposal, commentId)}`,
+      feedback: why.trim(),
+    },
+  });
+  void learnFromRemoval(item, run, session.sessionId);
+};
+
 export const startScheduler = async () => {
   // Re-running from scratch would throw away the proposal an interrupted discussion was about
   const discussions = await db.run.findMany({
     where: {
       status: "RUNNING",
-      OR: [{ threadId: { not: null } }, { path: { not: null } }],
+      OR: [
+        { threadId: { not: null } },
+        { path: { not: null } },
+        { commentId: { not: null } },
+      ],
     },
   });
   // Runs don't survive a restart

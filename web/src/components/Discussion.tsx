@@ -6,8 +6,8 @@ import * as ui from "../ui.css";
 import * as css from "./Discussion.css";
 
 /**
- * The user's back-and-forth with Claude about a review thread, or about its changes to a file.
- * As it answers, Claude can change the code and its replies.
+ * The user's back-and-forth with Claude about a review thread, its changes to a file, or an
+ * inline comment of the review it proposes. As it answers, Claude can change what it proposed.
  */
 export const Discussion = ({
   turns,
@@ -16,6 +16,9 @@ export const Discussion = ({
   about = null,
   onClearAbout,
   renderHunk,
+  placeholder = "Ask Claude why, or tell it what to change in the code or the replies",
+  startOpen = false,
+  after,
 }: {
   turns: Array<{
     id: string;
@@ -31,8 +34,13 @@ export const Discussion = ({
   about?: string | null;
   onClearAbout?: () => void;
   renderHunk?: (hunk: string) => ReactNode;
+  placeholder?: string;
+  /** Shows the message box without the user asking for it */
+  startOpen?: boolean;
+  /** What a turn led to, shown under Claude's answer */
+  after?: (turnId: string) => ReactNode;
 }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +99,7 @@ export const Discussion = ({
               <span className={ui.error}>{turn.error ?? "No answer"}</span>
             )}
           </div>
+          {after?.(turn.id)}
         </div>
       ))}
       {about && (
@@ -105,7 +114,7 @@ export const Discussion = ({
       <textarea
         ref={textarea}
         className={ui.textarea}
-        placeholder="Ask Claude why, or tell it what to change in the code or the replies"
+        placeholder={placeholder}
         value={message}
         disabled={disabled || sending}
         onChange={(e) => setMessage(e.target.value)}

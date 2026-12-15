@@ -297,7 +297,7 @@ const useInboxItems = (all: boolean) =>
           "summary",
           "reviewEvent",
           { replies: ["threadId"] },
-          { reviewComments: ["path"] },
+          { reviewComments: ["removed"] },
         ],
       },
       { diffStat: ["files", "additions", "deletions"] },
@@ -333,7 +333,11 @@ const ProposalLine = ({ item }: { item: InboxItem }) => {
       )}
       {item.kind === "REVIEW_REQUEST" && (
         <span>
-          {reviewSize(proposal.reviewEvent, proposal.reviewComments.length)}
+          {reviewSize(
+            proposal.reviewEvent,
+            proposal.reviewComments.filter((comment) => !comment.removed)
+              .length,
+          )}
         </span>
       )}
       <span className={style.summary}>{headline(proposal.summary)}</span>

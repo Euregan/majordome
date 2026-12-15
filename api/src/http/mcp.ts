@@ -175,7 +175,10 @@ const buildServer = () => {
           ...proposal,
           reviewComments: body.trim()
             ? proposal.reviewComments.with(index, { ...comment, body })
-            : proposal.reviewComments.toSpliced(index, 1),
+            : proposal.reviewComments.with(index, {
+                ...comment,
+                removed: true,
+              }),
         };
       });
       return json(await details(id));
