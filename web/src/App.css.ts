@@ -45,6 +45,11 @@ export const link = style({
   ":hover": { background: theme.color.background.hover },
 });
 
+// The icons are enough on a phone, where the labels would push the nav onto two lines
+export const linkLabel = style({
+  "@media": { "screen and (max-width: 600px)": { display: "none" } },
+});
+
 export const activeLink = style([
   link,
   {
@@ -53,7 +58,11 @@ export const activeLink = style([
   },
 ]);
 
-globalStyle("body", { margin: 0, background: theme.color.background.page });
+globalStyle("body", {
+  margin: 0,
+  background: theme.color.background.page,
+  WebkitFontSmoothing: "antialiased",
+});
 globalStyle("h1, h2, h3, h4, h5, h6", { margin: 0 });
 globalStyle("h1", { fontSize: 24 });
 globalStyle("h2", { fontSize: 17 });

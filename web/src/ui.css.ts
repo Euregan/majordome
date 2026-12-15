@@ -1,4 +1,4 @@
-import { globalStyle, style } from "@vanilla-extract/css";
+import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 import { theme } from "./theme.css";
 
 export const page = style({
@@ -52,10 +52,12 @@ export const notice = style({
 
 export const error = style({ color: theme.color.foreground.negative });
 
-export const quote = style({ borderLeft: `3px solid ${theme.color.background.track}`, paddingLeft: 12 });
+export const quote = style({
+  borderLeft: `3px solid ${theme.color.background.track}`,
+  paddingLeft: 12,
+});
 
 globalStyle("a", { color: theme.color.foreground.active });
-
 
 globalStyle(`${card} button, ${header} button, ${card} input, ${card} select`, {
   font: "inherit",
@@ -69,10 +71,23 @@ globalStyle("button", {
   color: theme.color.foreground.default,
   borderRadius: 6,
   padding: `6px 12px`,
+  transition: `transform 160ms ${theme.ease.out}`,
 });
 
+// Touch screens fire hover on tap and leave it stuck
 globalStyle("button:hover:not(:disabled)", {
-  background: theme.color.background.hover,
+  "@media": {
+    "(hover: hover) and (pointer: fine)": {
+      background: theme.color.background.hover,
+    },
+  },
+});
+
+globalStyle("button:active:not(:disabled)", { transform: "scale(0.97)" });
+
+globalStyle(":focus-visible", {
+  outline: `2px solid ${theme.color.foreground.active}`,
+  outlineOffset: 1,
 });
 
 globalStyle("button:disabled", { opacity: 0.5, cursor: "default" });
@@ -118,7 +133,10 @@ export const badge = style({
 
 export const warningBadge = style([
   badge,
-  { background: theme.color.background.warning, color: theme.color.foreground.warning },
+  {
+    background: theme.color.background.warning,
+    color: theme.color.foreground.warning,
+  },
 ]);
 
 export const primary = style({});
@@ -134,9 +152,17 @@ globalStyle(`button${primary}:hover:not(:disabled)`, {
   borderColor: theme.color.background.activeHover,
 });
 
-export const stack = style({ display: "flex", flexDirection: "column", gap: theme.spacing.small });
+export const stack = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: theme.spacing.small,
+});
 
-export const prose = style({ whiteSpace: "pre-wrap", lineHeight: 1.5, margin: 0 });
+export const prose = style({
+  whiteSpace: "pre-wrap",
+  lineHeight: 1.5,
+  margin: 0,
+});
 
 export const textarea = style({
   width: "100%",
@@ -152,8 +178,67 @@ export const textarea = style({
   color: theme.color.foreground.default,
 });
 
-export const field = style({ display: "flex", flexDirection: "column", gap: 4, fontSize: 14 });
+export const field = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  fontSize: 14,
+});
 
-export const mono = style({ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 13 });
+export const mono = style({
+  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontSize: 13,
+});
 
 globalStyle(`${card} textarea`, { font: "inherit", fontSize: 14 });
+
+// Buttons that pick one of a few options: the picked one is raised, instead of being disabled
+export const segmented = style({
+  display: "inline-flex",
+  flexWrap: "wrap",
+  gap: 2,
+  padding: 2,
+  borderRadius: 8,
+  background: theme.color.background.track,
+});
+
+globalStyle(`${segmented} > button`, {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 6,
+  border: "none",
+  background: "transparent",
+  color: theme.color.foreground.subtle,
+  padding: "4px 10px",
+  fontSize: 13,
+});
+
+globalStyle(
+  `${segmented} > button:not([aria-pressed="true"]):hover:not(:disabled)`,
+  {
+    "@media": {
+      "(hover: hover) and (pointer: fine)": {
+        background: "transparent",
+        color: theme.color.foreground.default,
+      },
+    },
+  },
+);
+
+globalStyle(
+  `${segmented} > button[aria-pressed="true"], ${segmented} > button[aria-pressed="true"]:hover`,
+  {
+    background: theme.color.background.card,
+    color: theme.color.foreground.default,
+    boxShadow: theme.shadow.raised,
+  },
+);
+
+export const count = style({
+  color: theme.color.foreground.subtle,
+  fontVariantNumeric: "tabular-nums",
+});
+
+const rotate = keyframes({ to: { transform: "rotate(360deg)" } });
+
+export const spin = style({ animation: `${rotate} 800ms linear infinite` });

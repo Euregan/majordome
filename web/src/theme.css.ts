@@ -10,6 +10,9 @@ const shared = {
     medium: "16px",
     large: "24px",
   },
+  ease: {
+    out: "cubic-bezier(0.23, 1, 0.32, 1)",
+  },
 };
 
 export const [lightTheme, theme] = createTheme({
@@ -31,11 +34,15 @@ export const [lightTheme, theme] = createTheme({
       track: "#EDEFF2",
       warning: "#FFF4E5",
       activeHover: "#0A45AD",
+      rowHover: "#F3F5F8",
     },
   },
   border: {
     default: "1px solid #CCD0D6",
     subtle: "1px solid #E4E7EC",
+  },
+  shadow: {
+    raised: "0 1px 2px rgba(16, 24, 40, 0.1), 0 0 0 1px rgba(16, 24, 40, 0.04)",
   },
 });
 
@@ -58,11 +65,15 @@ export const darkTheme = createTheme(theme, {
       track: "#222933",
       warning: "#2E2410",
       activeHover: "#8DB4FF",
+      rowHover: "#1B222C",
     },
   },
   border: {
     default: "1px solid #3A4250",
     subtle: "1px solid #262D38",
+  },
+  shadow: {
+    raised: "0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06)",
   },
 });
 

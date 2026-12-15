@@ -1,7 +1,19 @@
 import type { ReactNode } from "react";
 import { Link, Route, Switch } from "wouter";
-import { BookText, ConciergeBell, Inbox as InboxIcon, Monitor, Moon, Settings as SettingsIcon, Sun } from "lucide-react";
-import { useApplyColorMode, useColorModeSetting, type ColorMode } from "./colorMode";
+import {
+  BookText,
+  ConciergeBell,
+  Inbox as InboxIcon,
+  Monitor,
+  Moon,
+  Settings as SettingsIcon,
+  Sun,
+} from "lucide-react";
+import {
+  useApplyColorMode,
+  useColorModeSetting,
+  type ColorMode,
+} from "./colorMode";
 import { useConnectionsQuery } from "./api";
 import { Avatar } from "./components/Avatar";
 import { Inbox } from "./pages/Inbox";
@@ -10,9 +22,22 @@ import { Guidelines } from "./pages/Guidelines";
 import { Settings } from "./pages/Settings";
 import * as style from "./App.css";
 
-const NavLink = ({ href, children }: { href: string; children: ReactNode }) => (
-  <Link href={href} className={(active) => (active ? style.activeLink : style.link)}>
-    {children}
+const NavLink = ({
+  href,
+  icon,
+  label,
+}: {
+  href: string;
+  icon: ReactNode;
+  label: string;
+}) => (
+  <Link
+    href={href}
+    className={(active) => (active ? style.activeLink : style.link)}
+    aria-label={label}
+  >
+    {icon}
+    <span className={style.linkLabel}>{label}</span>
   </Link>
 );
 
@@ -27,7 +52,12 @@ const ColorModeSwitch = () => {
   const current = MODES.findIndex((m) => m.mode === mode);
   const next = MODES[(current + 1) % MODES.length];
   return (
-    <button className={style.link} style={{ border: "none", background: "none" }} title={`${MODES[current].label} (click for ${next.label.toLowerCase()})`} onClick={() => setMode(next.mode)}>
+    <button
+      className={style.link}
+      style={{ border: "none", background: "none" }}
+      title={`${MODES[current].label} (click for ${next.label.toLowerCase()})`}
+      onClick={() => setMode(next.mode)}
+    >
       {MODES[current].icon}
     </button>
   );
@@ -37,7 +67,11 @@ const Me = () => {
   const [, , connections] = useConnectionsQuery([{ github: ["login"] }]);
   const login = connections?.github?.login;
   return login ? (
-    <Link href="/settings" className={style.link} title={`Connected as @${login}`}>
+    <Link
+      href="/settings"
+      className={style.link}
+      title={`Connected as @${login}`}
+    >
       <Avatar login={login} size={22} />
     </Link>
   ) : null;
@@ -46,31 +80,33 @@ const Me = () => {
 const App = () => {
   useApplyColorMode();
   return (
-  <main className={style.app}>
-    <nav className={style.nav}>
-      <Link href="/" className={style.brand}>
-        <ConciergeBell size={20} /> Majordome
-      </Link>
-      <NavLink href="/">
-        <InboxIcon size={16} /> Inbox
-      </NavLink>
-      <NavLink href="/guidelines">
-        <BookText size={16} /> Guidelines
-      </NavLink>
-      <NavLink href="/settings">
-        <SettingsIcon size={16} /> Settings
-      </NavLink>
-      <ColorModeSwitch />
-      <Me />
-    </nav>
-    <Switch>
-      <Route path="/" component={Inbox} />
-      <Route path="/items/:id">{(params) => <Item id={params.id} />}</Route>
-      <Route path="/guidelines" component={Guidelines} />
-      <Route path="/settings" component={Settings} />
-      <Route>404: No such page!</Route>
-    </Switch>
-  </main>
+    <main className={style.app}>
+      <nav className={style.nav}>
+        <Link href="/" className={style.brand}>
+          <ConciergeBell size={20} /> Majordome
+        </Link>
+        <NavLink href="/" icon={<InboxIcon size={16} />} label="Inbox" />
+        <NavLink
+          href="/guidelines"
+          icon={<BookText size={16} />}
+          label="Guidelines"
+        />
+        <NavLink
+          href="/settings"
+          icon={<SettingsIcon size={16} />}
+          label="Settings"
+        />
+        <ColorModeSwitch />
+        <Me />
+      </nav>
+      <Switch>
+        <Route path="/" component={Inbox} />
+        <Route path="/items/:id">{(params) => <Item id={params.id} />}</Route>
+        <Route path="/guidelines" component={Guidelines} />
+        <Route path="/settings" component={Settings} />
+        <Route>404: No such page!</Route>
+      </Switch>
+    </main>
   );
 };
 

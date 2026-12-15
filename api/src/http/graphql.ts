@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import express from "express";
 import { server } from "../graphql";
 import { db } from "../database";
-import type { Run } from "../generated/prisma";
+import type { Run, WorkItem } from "../generated/prisma";
 import { approve, approvePull, dismiss, updateProposal } from "../actions";
 import { cancel, claudeConfigured } from "../claude/run";
 import {
@@ -128,17 +128,18 @@ const discussionTurn = (run: Run) => ({
   error: run.error,
 });
 
-const ACTIVE_FIRST = [
-  "READY",
-  "FAILED",
-  "RUNNING",
-  "QUEUED",
-  "APPLYING",
-  "WATCHING",
-  "DISMISSED",
-  "DONE",
-  "CLOSED",
-];
+// Idle statuses share a rank: how an item's last run ended doesn't make it more recent
+const ACTIVE_FIRST: Record<WorkItem["status"], number> = {
+  READY: 0,
+  FAILED: 1,
+  RUNNING: 2,
+  QUEUED: 3,
+  APPLYING: 4,
+  WATCHING: 5,
+  DISMISSED: 5,
+  DONE: 5,
+  CLOSED: 6,
+};
 
 const workItems = async (all: boolean | undefined) => {
   const items = await db.workItem.findMany({
@@ -147,7 +148,7 @@ const workItems = async (all: boolean | undefined) => {
   });
   return items.sort(
     (a, b) =>
-      ACTIVE_FIRST.indexOf(a.status) - ACTIVE_FIRST.indexOf(b.status) ||
+      ACTIVE_FIRST[a.status] - ACTIVE_FIRST[b.status] ||
       activityAt(b).getTime() - activityAt(a).getTime(),
   );
 };

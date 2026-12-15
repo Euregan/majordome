@@ -135,12 +135,14 @@ export const Diff = ({
   return (
     <div className={ui.stack}>
       <div className={ui.row}>
-        <button onClick={() => setSplit(false)} disabled={!split}>
-          Unified
-        </button>
-        <button onClick={() => setSplit(true)} disabled={split}>
-          Split
-        </button>
+        <div className={ui.segmented}>
+          <button aria-pressed={!split} onClick={() => setSplit(false)}>
+            Unified
+          </button>
+          <button aria-pressed={split} onClick={() => setSplit(true)}>
+            Split
+          </button>
+        </div>
         <button onClick={() => setOpen(new Set(files.map((f) => f.path)))}>
           Expand all
         </button>

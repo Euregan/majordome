@@ -9,7 +9,7 @@ import {
 } from "../api";
 import { Status } from "../components/Status";
 import { Avatar } from "../components/Avatar";
-import { KindBadge } from "../components/Kind";
+import { KindIcon } from "../components/Kind";
 import {
   DISPLAY_KIND_LABELS,
   displayKind,
@@ -19,13 +19,20 @@ import {
   type DisplayStatus,
 } from "../labels";
 import * as ui from "../ui.css";
+import * as style from "./Inbox.css";
 
 type Section = {
   title: string;
   statuses: ReadonlyArray<DisplayStatus>;
   mergeable?: boolean;
   filterable?: boolean;
+  /** The status the title already says, left out of the rows' badges. Only for statuses whose badge never shows a review instead */
+  implied?: DisplayStatus;
 };
+
+// The repository only matters for an issue whose Linear team has none
+const looksLikeIssue = (input: string) =>
+  !/github\.com|#\d/.test(input) && /\b[A-Za-z][A-Za-z0-9]*-\d+\b/.test(input);
 
 const AddItem = () => {
   const [, navigate] = useLocation();
@@ -37,25 +44,28 @@ const AddItem = () => {
     event.preventDefault();
     const item = await add({
       input,
-      repository: repository.trim() || undefined,
+      repository: (looksLikeIssue(input) && repository.trim()) || undefined,
     }).catch(() => null);
     if (item) navigate(`/items/${item.id}`);
   };
 
   return (
     <form className={ui.stack} onSubmit={submit}>
-      <div className={ui.row}>
+      <div className={style.add}>
         <input
-          className={ui.grow}
-          placeholder="Any PR to fix or review, or a Linear issue to work on (URL, owner/name#123, ENG-123)"
+          className={style.addInput}
+          placeholder="Add a PR to fix or review, or a Linear issue: URL, owner/name#123, ENG-123"
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <input
-          placeholder="Repository for an issue (owner/name)"
-          value={repository}
-          onChange={(e) => setRepository(e.target.value)}
-        />
+        {looksLikeIssue(input) && (
+          <input
+            className={style.repositoryInput}
+            placeholder="Repository, if its team has none"
+            value={repository}
+            onChange={(e) => setRepository(e.target.value)}
+          />
+        )}
         <button type="submit" disabled={adding || !input.trim()}>
           <span className={ui.row}>
             <Plus size={14} /> {adding ? "Adding…" : "Add"}
@@ -78,9 +88,14 @@ const SECTIONS: Array<Section> = [
     title: "Needs your review",
     statuses: ["READY", "FAILED"],
     filterable: true,
+    implied: "READY",
   },
   { title: "In progress", statuses: ["QUEUED", "RUNNING", "APPLYING"] },
-  { title: "Waiting for approval", statuses: ["WAITING_APPROVAL"] },
+  {
+    title: "Waiting for approval",
+    statuses: ["WAITING_APPROVAL"],
+    implied: "WAITING_APPROVAL",
+  },
   {
     title: "Watching",
     statuses: ["WATCHING", "DISMISSED", "DONE"],
@@ -170,19 +185,26 @@ const FilterBar = ({
 
   return (
     <div className={ui.row}>
-      {(
-        ["", ...Object.keys(DISPLAY_KIND_LABELS)] as Array<DisplayKind | "">
-      ).map((kind) => (
-        <button
-          key={kind || "all"}
-          className={filters.kind === kind ? ui.primary : undefined}
-          onClick={() => onChange({ ...filters, kind })}
-        >
-          {kind ? DISPLAY_KIND_LABELS[kind] : "All"} ({count(kind)})
-        </button>
-      ))}
+      <div className={ui.segmented}>
+        {(["", ...Object.keys(DISPLAY_KIND_LABELS)] as Array<DisplayKind | "">)
+          // An empty kind is no use as a filter, unless it's the one picked
+          .filter((kind) => !kind || kind === filters.kind || count(kind) > 0)
+          .map((kind) => (
+            <button
+              key={kind || "all"}
+              type="button"
+              aria-pressed={filters.kind === kind}
+              onClick={() => onChange({ ...filters, kind })}
+            >
+              {kind && <KindIcon kind={kind} size={14} />}
+              {kind ? DISPLAY_KIND_LABELS[kind] : "All"}
+              <span className={ui.count}>{count(kind)}</span>
+            </button>
+          ))}
+      </div>
       {repositories.length > 1 && (
         <select
+          className={style.filterSelect}
           value={filters.repository}
           onChange={(e) => onChange({ ...filters, repository: e.target.value })}
         >
@@ -196,6 +218,7 @@ const FilterBar = ({
       )}
       {authors.length > 1 && (
         <select
+          className={style.filterSelect}
           value={filters.author}
           onChange={(e) => onChange({ ...filters, author: e.target.value })}
         >
@@ -266,7 +289,11 @@ export const Inbox = () => {
             disabled={refreshing}
           >
             <span className={ui.row}>
-              <RefreshCw size={14} /> {refreshing ? "Checking…" : "Check now"}
+              <RefreshCw
+                size={14}
+                className={refreshing ? ui.spin : undefined}
+              />{" "}
+              {refreshing ? "Checking…" : "Check now"}
             </span>
           </button>
         </div>
@@ -294,7 +321,10 @@ export const Inbox = () => {
           : sectionItems;
         return (
           <section key={section.title} className={ui.card}>
-            <h2>{section.title}</h2>
+            <div className={style.sectionHeader}>
+              <h2>{section.title}</h2>
+              <span className={ui.count}>{sectionItems.length}</span>
+            </div>
             {section.filterable && (
               <FilterBar
                 items={sectionItems}
@@ -302,73 +332,78 @@ export const Inbox = () => {
                 onChange={changeFilters}
               />
             )}
-            {shown.length === 0 && (
+            {shown.length === 0 ? (
               <p className={ui.subtle}>Nothing matches these filters.</p>
-            )}
-            {shown.map((item) => (
-              <Link
-                key={item.id}
-                href={`/items/${item.id}`}
-                style={{ color: "inherit", textDecoration: "none" }}
-              >
-                <div className={ui.spread}>
-                  <div className={ui.grow}>
-                    <div className={ui.row}>
-                      <KindBadge kind={displayKind(item)} />
-                      {item.author && <Avatar login={item.author} />}
-                      <strong>{item.title}</strong>
-                      {item.outdated && (
-                        <span className={ui.warningBadge}>
-                          <BellDot size={12} /> New activity
-                        </span>
+            ) : (
+              <div className={style.list}>
+                {shown.map((item) => (
+                  <div key={item.id} className={style.row}>
+                    <div className={style.leading}>
+                      <KindIcon kind={displayKind(item)} />
+                      <span className={style.avatarSlot}>
+                        {item.author && <Avatar login={item.author} />}
+                      </span>
+                    </div>
+                    <div>
+                      <div className={style.titleLine}>
+                        <Link
+                          href={`/items/${item.id}`}
+                          className={style.title}
+                        >
+                          {item.title}
+                        </Link>
+                        {item.outdated && (
+                          <span
+                            className={`${ui.warningBadge} ${style.newActivity}`}
+                          >
+                            <BellDot size={12} /> New activity
+                          </span>
+                        )}
+                      </div>
+                      <div className={style.meta}>
+                        {item.repository.name}
+                        {item.kind === "TRIAGE_ISSUE"
+                          ? ` · ${item.identifier}, no PR yet`
+                          : ` #${item.number}`}
+                        {item.kind === "AUTHORED_PR" &&
+                          item.reviewDecision &&
+                          REVIEW_STATES[item.reviewDecision] &&
+                          ` · ${REVIEW_STATES[item.reviewDecision]}`}
+                        {item.reasons.length > 0 &&
+                          ` · ${item.reasons.join(" · ")}`}
+                        {item.status === "WATCHING" &&
+                          item.proposal &&
+                          " · Claude checked: nothing to do"}
+                        {item.canMerge &&
+                          !section.mergeable &&
+                          " · mergeable now"}
+                      </div>
+                      {item.error && (
+                        <div className={style.error}>{item.error}</div>
                       )}
                     </div>
-                    <div className={ui.subtle}>
-                      {item.repository.owner}/{item.repository.name}
-                      {item.kind === "TRIAGE_ISSUE"
-                        ? ` · ${item.identifier}, no PR yet`
-                        : ` #${item.number}`}
-                      {item.kind === "AUTHORED_PR" &&
-                        item.reviewDecision &&
-                        REVIEW_STATES[item.reviewDecision] &&
-                        ` · ${REVIEW_STATES[item.reviewDecision]}`}
-                      {item.reasons.length > 0 &&
-                        ` · ${item.reasons.join(" · ")}`}
-                      {item.status === "WATCHING" &&
-                        item.proposal &&
-                        " · Claude checked: nothing to do"}
-                      {item.canMerge &&
-                        !section.mergeable &&
-                        " · mergeable now"}
+                    <div className={style.trailing}>
+                      {item.canMerge && section.mergeable ? (
+                        <a
+                          className={style.merge}
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Merge on GitHub"
+                        >
+                          <GitMerge size={12} /> Merge
+                        </a>
+                      ) : (
+                        <Status item={item} implied={section.implied} />
+                      )}
+                      <span className={style.time}>
+                        {timeAgo(item.activityAt)}
+                      </span>
                     </div>
-                    {item.error && (
-                      <div className={ui.error} style={{ fontSize: 13 }}>
-                        {item.error}
-                      </div>
-                    )}
                   </div>
-                  <div className={ui.stack} style={{ alignItems: "flex-end" }}>
-                    {item.canMerge && section.mergeable ? (
-                      <a
-                        className={ui.badge}
-                        style={{ color: "inherit" }}
-                        href={item.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <GitMerge size={12} /> Merge
-                      </a>
-                    ) : (
-                      <Status item={item} />
-                    )}
-                    <span className={ui.subtle}>
-                      {timeAgo(item.activityAt)}
-                    </span>
-                  </div>
-                </div>
-              </Link>
-            ))}
+                ))}
+              </div>
+            )}
           </section>
         );
       })}

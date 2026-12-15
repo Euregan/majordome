@@ -22,11 +22,26 @@ const COLORS = {
   MANUAL_ISSUE: theme.color.foreground.default,
 };
 
-export const KindBadge = ({ kind }: { kind: DisplayKind }) => {
+export const KindIcon = ({
+  kind,
+  size = 16,
+}: {
+  kind: DisplayKind;
+  size?: number;
+}) => {
   const Icon = ICONS[kind];
   return (
-    <span className={ui.badge} style={{ color: COLORS[kind] }}>
-      <Icon size={12} /> {DISPLAY_KIND_LABELS[kind]}
-    </span>
+    <Icon
+      size={size}
+      color={COLORS[kind]}
+      aria-label={DISPLAY_KIND_LABELS[kind]}
+      style={{ flexShrink: 0 }}
+    />
   );
 };
+
+export const KindBadge = ({ kind }: { kind: DisplayKind }) => (
+  <span className={ui.badge} style={{ color: COLORS[kind] }}>
+    <KindIcon kind={kind} size={12} /> {DISPLAY_KIND_LABELS[kind]}
+  </span>
+);
