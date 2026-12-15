@@ -242,3 +242,20 @@ export const count = style({
 const rotate = keyframes({ to: { transform: "rotate(360deg)" } });
 
 export const spin = style({ animation: `${rotate} 800ms linear infinite` });
+
+export const kbd = style({
+  display: "inline-block",
+  minWidth: 12,
+  padding: "0 6px",
+  border: theme.border.default,
+  borderBottomWidth: 2,
+  borderRadius: 4,
+  background: theme.color.background.card,
+  color: theme.color.foreground.default,
+  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  fontSize: 12,
+  lineHeight: "18px",
+  textAlign: "center",
+});
+
+globalStyle(`${kbd} + ${kbd}`, { marginLeft: theme.spacing.tiny });

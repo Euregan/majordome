@@ -236,15 +236,11 @@ const untrackedPatch = async (worktree: string, file: string) => {
 };
 
 /**
- * What changed in the worktree since HEAD. During a merge, only the files that
+ * The files changed in the worktree since HEAD. During a merge, only the files that
  * conflicted or that Claude changed afterwards, not everything the base brings in.
  */
-export const worktreeDiff = async (
-  itemId: string,
-): Promise<Array<FileDiff>> => {
+const changedFiles = async (itemId: string) => {
   const worktree = worktreeDir(itemId);
-  if (!existsSync(path.join(worktree, ".git"))) return [];
-
   const merging =
     (await git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"], {
       allowFailure: true,
@@ -282,7 +278,17 @@ export const worktreeDiff = async (
         return { path: paths.at(-1)!, status };
       });
   }
+  return { worktree, tracked, untracked };
+};
 
+const hasWorktree = (itemId: string) =>
+  existsSync(path.join(worktreeDir(itemId), ".git"));
+
+export const worktreeDiff = async (
+  itemId: string,
+): Promise<Array<FileDiff>> => {
+  if (!hasWorktree(itemId)) return [];
+  const { worktree, tracked, untracked } = await changedFiles(itemId);
   const diffs: Array<FileDiff> = [];
   for (const file of tracked) {
     diffs.push({
@@ -298,6 +304,39 @@ export const worktreeDiff = async (
     });
   }
   return diffs;
+};
+
+/** The size of worktreeDiff, from git's counts rather than one patch per file */
+export const worktreeDiffStat = async (itemId: string) => {
+  if (!hasWorktree(itemId)) return undefined;
+  const { worktree, tracked, untracked } = await changedFiles(itemId);
+  let additions = 0;
+  let deletions = 0;
+  if (tracked.length > 0) {
+    const numstat = await git(worktree, [
+      "diff",
+      "HEAD",
+      "--numstat",
+      "--",
+      ...tracked.map((file) => file.path),
+    ]);
+    for (const line of numstat.split("\n").filter(Boolean)) {
+      // A binary file counts as "-": a changed file, without lines
+      const [added, deleted] = line.split("\t");
+      additions += Number(added) || 0;
+      deletions += Number(deleted) || 0;
+    }
+  }
+  for (const file of untracked) {
+    const content = await readFile(path.join(worktree, file), "utf8").catch(
+      () => "",
+    );
+    if (content.includes("\0")) continue;
+    const lines = content.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    additions += lines.length;
+  }
+  return { files: tracked.length + untracked.length, additions, deletions };
 };
 
 /** Takes one hunk, as it appears in worktreeDiff, out of the worktree's changes */

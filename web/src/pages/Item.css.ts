@@ -1,6 +1,103 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import { contentWidth } from "../App.css";
 import { theme } from "../theme.css";
+import { detailContainer } from "./Inbox.css";
+
+// Beside the list, the list is the way back
+export const back = style({
+  "@media": { "screen and (min-width: 961px)": { display: "none" } },
+});
+
+export const changeSize = style({
+  display: "flex",
+  flexWrap: "wrap",
+  gap: theme.spacing.small,
+  fontSize: 14,
+  selectors: { "&:empty": { display: "none" } },
+});
+
+export const additions = style({
+  color: theme.color.foreground.positive,
+  fontVariantNumeric: "tabular-nums",
+});
+
+export const deletions = style({
+  color: theme.color.foreground.negative,
+  fontVariantNumeric: "tabular-nums",
+});
+
+// The decision stays in reach while you read what it's about
+export const decision = style({
+  position: "sticky",
+  bottom: theme.spacing.medium,
+  zIndex: 3,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  flexWrap: "wrap",
+  gap: theme.spacing.medium,
+  padding: `12px ${theme.spacing.medium}`,
+  background: theme.color.background.card,
+  border: theme.border.subtle,
+  borderRadius: 10,
+  boxShadow: theme.shadow.floating,
+});
+
+export const decisionText = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
+  flex: "1 1 240px",
+  minWidth: 0,
+  fontSize: 13,
+  color: theme.color.foreground.subtle,
+});
+
+export const decisionActions = style({
+  display: "flex",
+  gap: theme.spacing.small,
+  marginLeft: "auto",
+});
+
+globalStyle(`${decision} button`, { font: "inherit", fontSize: 14 });
+
+export const armed = style({});
+
+globalStyle(`button${armed}, button${armed}:hover:not(:disabled)`, {
+  background: theme.color.background.warning,
+  borderColor: theme.color.foreground.warning,
+  color: theme.color.foreground.warning,
+});
+
+export const runToggle = style({
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.small,
+  width: `calc(100% + ${theme.spacing.small} * 2)`,
+  margin: `0 calc(${theme.spacing.small} * -1)`,
+  padding: `6px ${theme.spacing.small}`,
+  border: "none",
+  background: "none",
+  textAlign: "left",
+  // A full-width row shrinking on press would look like it was moving
+  selectors: { "&:active:not(:disabled)": { transform: "none" } },
+});
+
+globalStyle(`${runToggle}:hover:not(:disabled)`, {
+  "@media": {
+    "(hover: hover) and (pointer: fine)": {
+      background: theme.color.background.rowHover,
+    },
+  },
+});
+
+export const chevron = style({
+  flexShrink: 0,
+  color: theme.color.foreground.subtle,
+  transition: `transform 150ms ${theme.ease.out}`,
+});
+
+export const chevronOpen = style([chevron, { transform: "rotate(90deg)" }]);
 
 export const section = style({
   display: "flex",
@@ -69,14 +166,14 @@ export const code = style({
   maxHeight: 320,
   overflowY: "auto",
   borderBottom: theme.border.subtle,
-  "@media": {
+  "@container": {
     // Room for a 400px panel in the margin on each side of the page column
-    [`screen and (min-width: ${contentWidth + 800}px)`]: {
+    [`${detailContainer} (min-width: ${contentWidth + 800}px)`]: {
       position: "absolute",
       top: 0,
       left: `calc(100% + ${theme.spacing.large})`,
-      // Fills the margin right of the thread, which is centered in the viewport
-      width: `calc(50vw - 50% - ${theme.spacing.large} * 2)`,
+      // Fills the margin right of the thread, which is centered in the pane
+      width: `calc(50cqw - 50% - ${theme.spacing.large} * 2)`,
       maxHeight: "100%",
       border: theme.border.subtle,
       borderRadius: 8,

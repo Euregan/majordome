@@ -13,6 +13,8 @@ On your PRs, each comment is tagged with what Claude did about it (fixed, answer
 
 In the web app you can edit every reply, comment and message before approving, discard hunks of the changes to your PR, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), discuss a review thread or a hunk of the changes with Claude (in that same session: it answers, and can change the code, its replies and the commit message), or dismiss.
 
+The item you open shows beside the inbox list. `j`/`k` move between items, `e` twice dismisses a proposal, `o` opens the PR or issue, and `Esc` closes the item or leaves a text field. Approving or dismissing moves on to the next item that needs your review.
+
 **Guidelines** (web app → Guidelines) are appended to Claude Code's system prompt, on top of each repository's own `CLAUDE.md`. Scope each one to all work or one kind (my PRs / reviews / triage), and to all repositories or one.
 
 ## Running it

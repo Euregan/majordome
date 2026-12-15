@@ -112,6 +112,28 @@ export const statusBadge = (
   };
 };
 
+export const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+// A review without a verdict is a plain comment: only the verdicts are worth a word
+const VERDICTS = {
+  APPROVE: "Approves",
+  REQUEST_CHANGES: "Requests changes",
+  COMMENT: "",
+};
+
+/** A drafted review in a few words, e.g. "Approves, 2 comments"; empty for a review with neither */
+export const reviewSize = (
+  event: keyof typeof VERDICTS | null,
+  comments: number,
+) =>
+  [
+    event && VERDICTS[event],
+    comments > 0 && plural(comments, "comment", "comments"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
 export const timeAgo = (date: Date) => {
   const seconds = Math.round((Date.now() - date.getTime()) / 1000);
   if (seconds < 60) return "just now";

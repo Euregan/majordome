@@ -3,18 +3,15 @@ import { theme } from "./theme.css";
 
 export const contentWidth = 1100;
 
+const narrow = "screen and (max-width: 600px)";
+
+// The page itself never scrolls: its content does, so the inbox can scroll its two panes apart
 export const app = style({
   fontFamily: theme.font.main,
   color: theme.color.foreground.default,
-  maxWidth: contentWidth,
-  margin: "0 auto",
-  padding: theme.spacing.large,
+  height: "100dvh",
   display: "flex",
   flexDirection: "column",
-  gap: theme.spacing.large,
-  "@media": {
-    "screen and (max-width: 600px)": { padding: theme.spacing.medium },
-  },
 });
 
 export const nav = style({
@@ -22,6 +19,18 @@ export const nav = style({
   alignItems: "center",
   gap: theme.spacing.tiny,
   flexWrap: "wrap",
+  padding: `${theme.spacing.small} ${theme.spacing.medium}`,
+  background: theme.color.background.card,
+  borderBottom: theme.border.subtle,
+});
+
+export const content = style({ flex: 1, minHeight: 0, overflowY: "auto" });
+
+export const column = style({
+  maxWidth: contentWidth,
+  margin: "0 auto",
+  padding: theme.spacing.large,
+  "@media": { [narrow]: { padding: theme.spacing.medium } },
 });
 
 export const brand = style({
@@ -47,7 +56,7 @@ export const link = style({
 
 // The icons are enough on a phone, where the labels would push the nav onto two lines
 export const linkLabel = style({
-  "@media": { "screen and (max-width: 600px)": { display: "none" } },
+  "@media": { [narrow]: { display: "none" } },
 });
 
 export const activeLink = style([

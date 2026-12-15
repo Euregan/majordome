@@ -12,6 +12,7 @@ import {
   removeWorktree,
   splitPatch,
   worktreeDiff,
+  worktreeDiffStat,
   worktreeHash,
 } from "../git";
 import {
@@ -247,6 +248,8 @@ const { listener, subscriptionServer } = server()({
       ).map(pullComment);
     },
     diff: (item) => worktreeDiff(item.id),
+    diffStat: (item) =>
+      item.status === "READY" ? worktreeDiffStat(item.id) : undefined,
     pullDiff: async (item) => {
       if (item.kind === "TRIAGE_ISSUE") return [];
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
@@ -292,6 +295,7 @@ const { listener, subscriptionServer } = server()({
   ChangeDiscussion: {},
   Proposal: {},
   FileDiff: {},
+  DiffStat: {},
   RunEvent: {},
 })({
   Query: {

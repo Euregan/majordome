@@ -161,6 +161,13 @@ type FileDiff {
   patch: String!
 }
 
+"The size of an item's uncommitted changes"
+type DiffStat {
+  files: Int!
+  additions: Int!
+  deletions: Int!
+}
+
 type RunEvent {
   id: ID!
   at: Date!
@@ -214,6 +221,8 @@ type WorkItem {
   newComments: [PullComment!]!
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!
+  "The size of `diff`, cheap enough to ask for every item of a list. Null unless a proposal is ready for review"
+  diffStat: DiffStat
   "Your discussions with Claude about its changes, by file, in the session behind the current proposal"
   changeDiscussions: [ChangeDiscussion!]!
   "What the pull request itself changes, against its base branch (empty for triage issues)"

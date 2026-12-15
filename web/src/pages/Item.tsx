@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Link } from "wouter";
 import {
   ArrowLeft,
   BellDot,
   BookPlus,
   Check,
   CheckCheck,
+  ChevronRight,
   EyeOff,
   ThumbsUp,
   ExternalLink,
@@ -36,7 +37,9 @@ import { Markdown } from "../components/Markdown";
 import { Status } from "../components/Status";
 import { KindBadge } from "../components/Kind";
 import { ReplyTag } from "../components/ReplyTag";
-import { displayKind, outcome, timeAgo } from "../labels";
+import { displayKind, outcome, plural, reviewSize, timeAgo } from "../labels";
+import { useShortcuts } from "../shortcuts";
+import { theme } from "../theme.css";
 import * as ui from "../ui.css";
 import * as css from "./Item.css";
 
@@ -65,6 +68,46 @@ type Draft = {
   reviewComments: Array<{ path: string; line: number; body: string }>;
   prTitle: string;
   prBody: string;
+};
+
+const RECENT_RUNS = 3;
+
+/** How much Claude prepared, before reading any of it */
+const ChangeSize = ({
+  kind,
+  diffStat,
+  draft,
+}: {
+  kind: "AUTHORED_PR" | "REVIEW_REQUEST" | "TRIAGE_ISSUE";
+  diffStat: { files: number; additions: number; deletions: number } | null;
+  draft: Draft;
+}) => {
+  const resolving = draft.replies.filter((reply) => reply.resolve).length;
+  return (
+    <div className={css.changeSize}>
+      {diffStat && diffStat.files > 0 && (
+        <span>
+          <span className={css.additions}>+{diffStat.additions}</span>{" "}
+          <span className={css.deletions}>−{diffStat.deletions}</span>{" "}
+          <span className={ui.subtle}>
+            in {plural(diffStat.files, "file", "files")}
+          </span>
+        </span>
+      )}
+      {kind === "AUTHORED_PR" && (
+        <span className={ui.subtle}>
+          {plural(draft.replies.length, "reply", "replies")}
+          {resolving > 0 &&
+            `, resolves ${plural(resolving, "thread", "threads")}`}
+        </span>
+      )}
+      {kind === "REVIEW_REQUEST" && (
+        <span className={ui.subtle}>
+          {reviewSize(draft.reviewEvent, draft.reviewComments.length)}
+        </span>
+      )}
+    </div>
+  );
 };
 
 const CopyCommand = ({ command }: { command: string }) => {
@@ -101,72 +144,94 @@ const Runs = ({
     events: Array<{ id: string; at: Date; type: string; text: string }>;
   }>;
 }) => {
+  // Only a run still going is open at first: a finished run's log is rarely what you came for
   const [open, setOpen] = useState<string | null>(null);
-  const shown = open ?? runs[0]?.id;
+  const [all, setAll] = useState(false);
+  const shown = open ?? runs.find((run) => run.status === "RUNNING")?.id;
   return (
     <section className={ui.card}>
       <h2>Claude runs</h2>
       {runs.length === 0 && <p className={ui.subtle}>No run yet.</p>}
-      {runs.map((run) => (
-        <div key={run.id} className={ui.stack}>
-          <div
-            className={ui.spread}
-            style={{ cursor: "pointer" }}
-            onClick={() => setOpen(shown === run.id ? "" : run.id)}
-          >
-            <span>
-              <strong>{run.trigger}</strong>
-              {run.feedback && (
-                <span className={ui.subtle}> · “{run.feedback}”</span>
-              )}
-            </span>
-            <span className={ui.subtle}>
-              {run.status.toLowerCase()} · {timeAgo(run.startedAt)}
-              {run.costUsd != null && ` · $${run.costUsd.toFixed(2)}`}
-            </span>
-          </div>
-          {shown === run.id && (
-            <div
-              className={ui.stack}
-              style={{ maxHeight: 400, overflowY: "auto" }}
+      <div>
+        {(all ? runs : runs.slice(0, RECENT_RUNS)).map((run) => (
+          <div key={run.id} className={ui.stack}>
+            <button
+              className={css.runToggle}
+              aria-expanded={shown === run.id}
+              onClick={() => setOpen(shown === run.id ? "" : run.id)}
             >
-              {run.sessionId &&
-                (checkoutPath ? (
-                  <CopyCommand
-                    command={`cd ${checkoutPath} && claude --resume ${run.sessionId}`}
-                  />
-                ) : (
-                  <div
-                    className={`${ui.mono} ${ui.subtle}`}
-                    style={{ fontSize: 12 }}
-                  >
-                    Session{" "}
-                    <span style={{ userSelect: "all" }}>{run.sessionId}</span>
-                  </div>
-                ))}
-              {run.events.map((event) =>
-                event.type === "text" ? (
-                  <Markdown key={event.id}>{event.text}</Markdown>
-                ) : (
-                  <div
-                    key={event.id}
-                    className={
-                      event.type === "tool"
-                        ? `${ui.mono} ${ui.subtle}`
-                        : event.type === "error"
-                          ? ui.error
-                          : ui.prose
-                    }
-                    style={{ fontSize: event.type === "tool" ? 12 : 14 }}
-                  >
-                    {event.type === "tool" ? `→ ${event.text}` : event.text}
-                  </div>
-                ),
-              )}
-            </div>
-          )}
+              <ChevronRight
+                size={14}
+                className={shown === run.id ? css.chevronOpen : css.chevron}
+              />
+              <span className={ui.grow}>
+                {run.trigger}
+                {run.feedback && (
+                  <span className={ui.subtle}> · “{run.feedback}”</span>
+                )}
+              </span>
+              <span
+                className={ui.subtle}
+                style={
+                  run.status === "FAILED"
+                    ? { color: theme.color.foreground.negative }
+                    : undefined
+                }
+              >
+                {run.status.toLowerCase()} · {timeAgo(run.startedAt)}
+                {run.costUsd != null && ` · ${run.costUsd.toFixed(2)}`}
+              </span>
+            </button>
+            {shown === run.id && (
+              <div
+                className={ui.stack}
+                style={{ maxHeight: 400, overflowY: "auto" }}
+              >
+                {run.sessionId &&
+                  (checkoutPath ? (
+                    <CopyCommand
+                      command={`cd ${checkoutPath} && claude --resume ${run.sessionId}`}
+                    />
+                  ) : (
+                    <div
+                      className={`${ui.mono} ${ui.subtle}`}
+                      style={{ fontSize: 12 }}
+                    >
+                      Session{" "}
+                      <span style={{ userSelect: "all" }}>{run.sessionId}</span>
+                    </div>
+                  ))}
+                {run.events.map((event) =>
+                  event.type === "text" ? (
+                    <Markdown key={event.id}>{event.text}</Markdown>
+                  ) : (
+                    <div
+                      key={event.id}
+                      className={
+                        event.type === "tool"
+                          ? `${ui.mono} ${ui.subtle}`
+                          : event.type === "error"
+                            ? ui.error
+                            : ui.prose
+                      }
+                      style={{ fontSize: event.type === "tool" ? 12 : 14 }}
+                    >
+                      {event.type === "tool" ? `→ ${event.text}` : event.text}
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {!all && runs.length > RECENT_RUNS && (
+        <div>
+          <button onClick={() => setAll(true)}>
+            Show {runs.length - RECENT_RUNS} older runs
+          </button>
         </div>
-      ))}
+      )}
     </section>
   );
 };
@@ -302,7 +367,8 @@ const PullRequestDiff = ({
   );
 };
 
-export const Item = ({ id }: { id: string }) => {
+/** `onDone` moves on, once the item is handled */
+export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
   const [, error, item] = useWorkItemSubscription(
     [
       "id",
@@ -349,6 +415,7 @@ export const Item = ({ id }: { id: string }) => {
       },
       { newComments: ["author", "body", "url", "createdAt"] },
       { diff: ["path", "status", "patch"] },
+      { diffStat: ["files", "additions", "deletions"] },
       {
         changeDiscussions: [
           "path",
@@ -379,7 +446,6 @@ export const Item = ({ id }: { id: string }) => {
   const [approvePull, approvingPull, approvePullError] = useApprovePullMutation(
     ["id"],
   );
-  const [, navigate] = useLocation();
   const [removeItem, removing] = useRemoveItemMutation(["id"]);
   const [saveProposal, saving] = useUpdateProposalMutation(["id"]);
   const [approve, approving, approveError] = useApproveMutation(["id"]);
@@ -422,14 +488,6 @@ export const Item = ({ id }: { id: string }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(proposal)]);
 
-  if (error) return <p className={ui.error}>{error.message}</p>;
-  if (!item) return <p className={ui.subtle}>Loading…</p>;
-
-  const edit = (change: Partial<Draft>) => {
-    setDraft((d) => (d ? { ...d, ...change } : d));
-    setDirty(true);
-  };
-
   const save = async () => {
     if (!draft) return;
     await saveProposal({
@@ -443,7 +501,7 @@ export const Item = ({ id }: { id: string }) => {
           outcome: r.outcome ?? undefined,
         })),
         reviewEvent:
-          item.kind === "REVIEW_REQUEST" ? draft.reviewEvent : undefined,
+          item?.kind === "REVIEW_REQUEST" ? draft.reviewEvent : undefined,
         reviewBody: draft.reviewBody || undefined,
         prTitle: draft.prTitle || undefined,
         prBody: draft.prBody || undefined,
@@ -452,7 +510,59 @@ export const Item = ({ id }: { id: string }) => {
     setDirty(false);
   };
 
+  // Moving to another item keeps your edits, unless what moved on approved or dropped them
+  const handled = useRef(false);
+  const saveOnLeave = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    saveOnLeave.current = dirty ? save : null;
+  });
+  useEffect(
+    () => () => {
+      if (!handled.current) saveOnLeave.current?.().catch(() => undefined);
+    },
+    [],
+  );
+
+  const handle = () => {
+    handled.current = true;
+    onDone();
+  };
+
+  const ready = item?.status === "READY";
+  const canDismiss = ready || item?.status === "FAILED";
+  const doDismiss = () => {
+    dismiss({ id }).catch(() => undefined);
+    handle();
+  };
+
+  // A single key would be too easy to hit by mistake for something that drops Claude's work
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timeout = setTimeout(() => setArmed(false), 2000);
+    return () => clearTimeout(timeout);
+  }, [armed]);
+
+  useShortcuts({
+    e: () => {
+      if (!canDismiss || dismissing) return;
+      if (armed) doDismiss();
+      else setArmed(true);
+    },
+    o: () => item && window.open(item.url, "_blank", "noreferrer"),
+  });
+
+  if (error) return <p className={ui.error}>{error.message}</p>;
+  if (!item) return <p className={ui.subtle}>Loading…</p>;
+
+  const edit = (change: Partial<Draft>) => {
+    setDraft((d) => (d ? { ...d, ...change } : d));
+    setDirty(true);
+  };
+
+  // Moves on right away: a failed approval puts the item back in the list, with its error
   const doApprove = async () => {
+    handle();
     if (dirty) await save();
     await approve({ id }).catch(() => undefined);
   };
@@ -466,7 +576,6 @@ export const Item = ({ id }: { id: string }) => {
     setDiscarding(false);
   };
 
-  const ready = item.status === "READY";
   const busy =
     item.status === "RUNNING" ||
     item.status === "QUEUED" ||
@@ -554,9 +663,28 @@ export const Item = ({ id }: { id: string }) => {
     </>
   );
 
+  const dismissButton = (
+    <button
+      className={armed ? css.armed : undefined}
+      onClick={doDismiss}
+      disabled={dismissing}
+    >
+      <span className={ui.row}>
+        <Trash2 size={14} />
+        {armed ? (
+          <>
+            Press <kbd className={ui.kbd}>e</kbd> again
+          </>
+        ) : (
+          "Dismiss"
+        )}
+      </span>
+    </button>
+  );
+
   return (
     <div className={ui.page}>
-      <Link href="/" className={ui.subtle}>
+      <Link href="/" className={`${ui.subtle} ${css.back}`}>
         <span className={ui.row}>
           <ArrowLeft size={14} /> Inbox
         </span>
@@ -599,6 +727,9 @@ export const Item = ({ id }: { id: string }) => {
           </div>
           <Status item={item} />
         </div>
+        {ready && draft && (
+          <ChangeSize kind={item.kind} diffStat={item.diffStat} draft={draft} />
+        )}
         {item.outdated && (
           <div className={ui.notice}>
             <div className={ui.spread}>
@@ -627,9 +758,6 @@ export const Item = ({ id }: { id: string }) => {
         {item.reasons.length > 0 && (
           <div className={ui.subtle}>{item.reasons.join(" · ")}</div>
         )}
-        {item.status === "READY" && (
-          <div className={ui.subtle}>{outcome(item)}</div>
-        )}
         {item.error && <p className={ui.error}>{item.error}</p>}
         {runError && <p className={ui.error}>{runError.message}</p>}
         {approveError && <p className={ui.error}>{approveError.message}</p>}
@@ -638,29 +766,6 @@ export const Item = ({ id }: { id: string }) => {
         )}
 
         <div className={ui.row}>
-          {ready && (
-            <button
-              className={ui.primary}
-              onClick={doApprove}
-              disabled={approving || saving || discarding}
-            >
-              <span className={ui.row}>
-                <Check size={14} />
-                {approving
-                  ? "Applying…"
-                  : item.kind === "REVIEW_REQUEST"
-                    ? "Submit review"
-                    : item.kind === "TRIAGE_ISSUE"
-                      ? "Commit & open PR"
-                      : "Commit, push & reply"}
-              </span>
-            </button>
-          )}
-          {ready && dirty && (
-            <button onClick={save} disabled={saving}>
-              {saving ? "Saving…" : "Save edits"}
-            </button>
-          )}
           {busy ? (
             item.status !== "APPLYING" && (
               <button onClick={() => cancelRun({ id }).catch(() => undefined)}>
@@ -687,7 +792,7 @@ export const Item = ({ id }: { id: string }) => {
               <button
                 onClick={() =>
                   approvePull({ id })
-                    .then(() => navigate("/"))
+                    .then(handle)
                     .catch(() => undefined)
                 }
                 disabled={approvingPull}
@@ -697,16 +802,7 @@ export const Item = ({ id }: { id: string }) => {
                 </span>
               </button>
             )}
-          {(ready || item.status === "FAILED") && (
-            <button
-              onClick={() => dismiss({ id }).catch(() => undefined)}
-              disabled={dismissing}
-            >
-              <span className={ui.row}>
-                <Trash2 size={14} /> Dismiss
-              </span>
-            </button>
-          )}
+          {item.status === "FAILED" && dismissButton}
           {item.manual && item.status !== "CLOSED" && !busy && (
             <button
               onClick={() => removeItem({ id }).catch(() => undefined)}
@@ -1076,6 +1172,41 @@ export const Item = ({ id }: { id: string }) => {
       )}
 
       <Runs runs={runs} checkoutPath={item.checkoutPath} />
+
+      {ready && (
+        <div className={css.decision}>
+          <div className={css.decisionText}>
+            {outcome(item)}
+            {approveError && (
+              <span className={ui.error}>{approveError.message}</span>
+            )}
+          </div>
+          <div className={css.decisionActions}>
+            {dirty && (
+              <button onClick={save} disabled={saving}>
+                {saving ? "Saving…" : "Save edits"}
+              </button>
+            )}
+            {dismissButton}
+            <button
+              className={ui.primary}
+              onClick={doApprove}
+              disabled={approving || saving || discarding}
+            >
+              <span className={ui.row}>
+                <Check size={14} />
+                {approving
+                  ? "Applying…"
+                  : item.kind === "REVIEW_REQUEST"
+                    ? "Submit review"
+                    : item.kind === "TRIAGE_ISSUE"
+                      ? "Commit & open PR"
+                      : "Commit, push & reply"}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,5 +1,11 @@
 import { createTheme, style } from "@vanilla-extract/css";
 
+// Also for animations started from script, which can't read CSS variables
+export const easing = {
+  out: "cubic-bezier(0.23, 1, 0.32, 1)",
+  inOut: "cubic-bezier(0.77, 0, 0.175, 1)",
+};
+
 const shared = {
   font: {
     main: "system-ui, sans-serif",
@@ -10,9 +16,7 @@ const shared = {
     medium: "16px",
     large: "24px",
   },
-  ease: {
-    out: "cubic-bezier(0.23, 1, 0.32, 1)",
-  },
+  ease: easing,
 };
 
 export const [lightTheme, theme] = createTheme({
@@ -35,6 +39,7 @@ export const [lightTheme, theme] = createTheme({
       warning: "#FFF4E5",
       activeHover: "#0A45AD",
       rowHover: "#F3F5F8",
+      highlight: "#DDF3E6",
     },
   },
   border: {
@@ -43,6 +48,8 @@ export const [lightTheme, theme] = createTheme({
   },
   shadow: {
     raised: "0 1px 2px rgba(16, 24, 40, 0.1), 0 0 0 1px rgba(16, 24, 40, 0.04)",
+    floating:
+      "0 8px 24px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.06)",
   },
 });
 
@@ -66,6 +73,7 @@ export const darkTheme = createTheme(theme, {
       warning: "#2E2410",
       activeHover: "#8DB4FF",
       rowHover: "#1B222C",
+      highlight: "#173524",
     },
   },
   border: {
@@ -74,6 +82,7 @@ export const darkTheme = createTheme(theme, {
   },
   shadow: {
     raised: "0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06)",
+    floating: "0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.4)",
   },
 });
 

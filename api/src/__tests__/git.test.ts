@@ -79,6 +79,66 @@ describe("worktreeDiff", () => {
   });
 });
 
+describe("worktreeDiffStat", () => {
+  const setup = async (id: string) => {
+    const { worktreeDiffStat } = await import("../git");
+    const dir = path.join(data, "worktrees", id);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(path.join(data, "context", id), { recursive: true });
+    sh(dir, "init", "-q", "-b", "main");
+    writeFileSync(path.join(dir, "a.txt"), "one\ntwo\nthree\n");
+    sh(dir, "add", ".");
+    sh(dir, "commit", "-qm", "init");
+    return { dir, stat: () => worktreeDiffStat(id) };
+  };
+
+  it("counts the lines of tracked and untracked changes", async () => {
+    const { dir, stat } = await setup("stat-plain");
+    writeFileSync(path.join(dir, "a.txt"), "one\n2\n");
+    writeFileSync(path.join(dir, "new.txt"), "hello\nworld");
+    writeFileSync(path.join(dir, "empty.txt"), "");
+    expect(await stat()).toEqual({ files: 3, additions: 3, deletions: 2 });
+  });
+
+  it("counts a binary file without lines", async () => {
+    const { dir, stat } = await setup("stat-binary");
+    writeFileSync(path.join(dir, "image.bin"), Buffer.from([0, 1, 2, 0]));
+    sh(dir, "add", ".");
+    sh(dir, "commit", "-qm", "binary");
+    writeFileSync(path.join(dir, "image.bin"), Buffer.from([0, 3, 0]));
+    writeFileSync(path.join(dir, "other.bin"), Buffer.from([0, 4]));
+    expect(await stat()).toEqual({ files: 2, additions: 0, deletions: 0 });
+  });
+
+  it("during a merge, counts only conflicted and touched files", async () => {
+    const { dir, stat } = await setup("stat-merge");
+    sh(dir, "checkout", "-qb", "base");
+    writeFileSync(path.join(dir, "a.txt"), "one\nbase\nthree\n");
+    writeFileSync(path.join(dir, "b.txt"), "from\nbase\n");
+    sh(dir, "add", ".");
+    sh(dir, "commit", "-qm", "base");
+    sh(dir, "checkout", "-q", "main");
+    writeFileSync(path.join(dir, "a.txt"), "one\nmine\nthree\n");
+    sh(dir, "commit", "-qam", "mine");
+    try {
+      sh(dir, "merge", "--no-commit", "--no-ff", "base");
+    } catch {
+      // Conflict expected
+    }
+    writeFileSync(
+      path.join(data, "context", "stat-merge", "conflicts.json"),
+      JSON.stringify(["a.txt"]),
+    );
+    writeFileSync(path.join(dir, "a.txt"), "one\nmine and base\nthree\n");
+    expect(await stat()).toEqual({ files: 1, additions: 1, deletions: 1 });
+  });
+
+  it("is undefined without a worktree", async () => {
+    const { worktreeDiffStat } = await import("../git");
+    expect(await worktreeDiffStat("no-worktree")).toBeUndefined();
+  });
+});
+
 describe("discardHunk", () => {
   const setup = async (id: string) => {
     const { discardHunk, worktreeDiff } = await import("../git");

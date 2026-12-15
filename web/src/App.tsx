@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, Route, Switch } from "wouter";
+import { Link, Route, Switch, useRoute } from "wouter";
 import {
   BookText,
   ConciergeBell,
@@ -17,7 +17,6 @@ import {
 import { useConnectionsQuery } from "./api";
 import { Avatar } from "./components/Avatar";
 import { Inbox } from "./pages/Inbox";
-import { Item } from "./pages/Item";
 import { Guidelines } from "./pages/Guidelines";
 import { Settings } from "./pages/Settings";
 import * as style from "./App.css";
@@ -26,14 +25,16 @@ const NavLink = ({
   href,
   icon,
   label,
+  active,
 }: {
   href: string;
   icon: ReactNode;
   label: string;
+  active: boolean;
 }) => (
   <Link
     href={href}
-    className={(active) => (active ? style.activeLink : style.link)}
+    className={active ? style.activeLink : style.link}
     aria-label={label}
   >
     {icon}
@@ -79,33 +80,51 @@ const Me = () => {
 
 const App = () => {
   useApplyColorMode();
+  const [home] = useRoute("/");
+  const [, item] = useRoute("/items/:id");
+  const [guidelines] = useRoute("/guidelines");
+  const [settings] = useRoute("/settings");
   return (
     <main className={style.app}>
       <nav className={style.nav}>
         <Link href="/" className={style.brand}>
           <ConciergeBell size={20} /> Majordome
         </Link>
-        <NavLink href="/" icon={<InboxIcon size={16} />} label="Inbox" />
+        <NavLink
+          href="/"
+          icon={<InboxIcon size={16} />}
+          label="Inbox"
+          active={home || item !== null}
+        />
         <NavLink
           href="/guidelines"
           icon={<BookText size={16} />}
           label="Guidelines"
+          active={guidelines}
         />
         <NavLink
           href="/settings"
           icon={<SettingsIcon size={16} />}
           label="Settings"
+          active={settings}
         />
         <ColorModeSwitch />
         <Me />
       </nav>
-      <Switch>
-        <Route path="/" component={Inbox} />
-        <Route path="/items/:id">{(params) => <Item id={params.id} />}</Route>
-        <Route path="/guidelines" component={Guidelines} />
-        <Route path="/settings" component={Settings} />
-        <Route>404: No such page!</Route>
-      </Switch>
+      <div className={style.content}>
+        {/* One inbox for the list and the item open beside it, so moving between items keeps the list's subscription */}
+        {home || item ? (
+          <Inbox selected={item?.id} />
+        ) : (
+          <div className={style.column}>
+            <Switch>
+              <Route path="/guidelines" component={Guidelines} />
+              <Route path="/settings" component={Settings} />
+              <Route>404: No such page!</Route>
+            </Switch>
+          </div>
+        )}
+      </div>
     </main>
   );
 };

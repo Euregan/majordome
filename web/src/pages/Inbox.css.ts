@@ -1,39 +1,131 @@
-import { globalStyle, style } from "@vanilla-extract/css";
+import {
+  createContainer,
+  globalStyle,
+  keyframes,
+  style,
+} from "@vanilla-extract/css";
+import { contentWidth } from "../App.css";
 import { theme } from "../theme.css";
-import { card } from "../ui.css";
 
-const narrow = "screen and (max-width: 600px)";
 const pointer = "(hover: hover) and (pointer: fine)";
+// Too narrow for the list beside the item: one pane at a time
+const onePane = "screen and (max-width: 960px)";
 const titleHeight = "22px";
+
+const listContainer = createContainer();
+export const detailContainer = createContainer();
+
+export const workspace = style({
+  display: "grid",
+  gridTemplateColumns: "minmax(340px, 420px) minmax(0, 1fr)",
+  height: "100%",
+  "@media": { [onePane]: { gridTemplateColumns: "minmax(0, 1fr)" } },
+});
+
+export const listPane = style({
+  // The rows' offsetParent, for the list's animations
+  position: "relative",
+  overflowY: "auto",
+  overscrollBehavior: "contain",
+  padding: `0 ${theme.spacing.medium} ${theme.spacing.large}`,
+  background: theme.color.background.card,
+  borderRight: theme.border.subtle,
+  containerName: listContainer,
+  containerType: "inline-size",
+});
+
+export const detailPane = style({
+  overflowY: "auto",
+  overscrollBehavior: "contain",
+  containerName: detailContainer,
+  containerType: "inline-size",
+});
+
+globalStyle(`${workspace}[data-selected="true"] > ${listPane}`, {
+  "@media": { [onePane]: { display: "none" } },
+});
+
+globalStyle(`${workspace}[data-selected="false"] > ${detailPane}`, {
+  "@media": { [onePane]: { display: "none" } },
+});
+
+export const detailColumn = style({
+  maxWidth: contentWidth,
+  margin: "0 auto",
+  padding: theme.spacing.large,
+  "@media": {
+    "screen and (max-width: 600px)": { padding: theme.spacing.medium },
+  },
+});
+
+export const listHeader = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: theme.spacing.small,
+  padding: `${theme.spacing.medium} 0 ${theme.spacing.small}`,
+});
+
+globalStyle(`${listHeader} h1`, { fontSize: 20 });
+
+globalStyle(`${listHeader} button, ${listHeader} label`, {
+  font: "inherit",
+  fontSize: 13,
+});
 
 export const add = style({
   display: "flex",
-  flexWrap: "wrap",
   gap: theme.spacing.small,
+  marginBottom: theme.spacing.small,
 });
 
-globalStyle(`${add} input, ${add} button`, { font: "inherit", fontSize: 14 });
+globalStyle(`${add} input, ${add} button`, { font: "inherit", fontSize: 13 });
 
-export const addInput = style({ flex: "1 1 240px", minWidth: 0 });
+export const addInput = style({ flex: 1, minWidth: 0 });
 
-export const repositoryInput = style({ flex: "0 1 240px", minWidth: 0 });
+export const repositoryInput = style({ flex: "0 1 45%", minWidth: 0 });
 
-export const filterSelect = style({});
+export const section = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: theme.spacing.small,
+  marginTop: theme.spacing.small,
+});
 
-// As tall as the kind filter beside it
-globalStyle(`${card} ${filterSelect}`, { fontSize: 13, padding: "4px 8px" });
-
+// Stays at the top while its rows scroll under it
 export const sectionHeader = style({
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
   display: "flex",
   alignItems: "baseline",
   gap: theme.spacing.small,
+  margin: `0 calc(${theme.spacing.medium} * -1)`,
+  padding: `${theme.spacing.small} ${theme.spacing.medium}`,
+  background: theme.color.background.card,
+  fontSize: 13,
+  fontWeight: 600,
 });
 
-// Rows reach into the card's padding, so their hover background frames the content aligned with the heading
+export const filterLabel = style({
+  display: "none",
+  "@container": {
+    [`${listContainer} (min-width: 560px)`]: { display: "inline" },
+  },
+});
+
+// As tall as the kind filter beside it
+export const filterSelect = style({
+  font: "inherit",
+  fontSize: 13,
+  padding: "4px 8px",
+});
+
+// Rows reach into the pane's padding, so their background frames the content aligned with the headings
 export const list = style({
   display: "flex",
   flexDirection: "column",
-  margin: `calc(${theme.spacing.small} * -1)`,
+  margin: `0 calc(${theme.spacing.small} * -1)`,
 });
 
 export const row = style({
@@ -41,18 +133,42 @@ export const row = style({
   display: "grid",
   gridTemplateColumns: "auto minmax(0, 1fr) auto",
   alignItems: "start",
-  columnGap: 12,
+  columnGap: 10,
   padding: theme.spacing.small,
   borderRadius: 8,
+  // Clear of the sticky section header when scrolled into view
+  scrollMarginTop: 40,
   "@media": {
     [pointer]: {
       selectors: {
         "&:hover": { background: theme.color.background.rowHover },
       },
     },
-    [narrow]: { gridTemplateColumns: "auto minmax(0, 1fr)" },
   },
 });
+
+export const selectedRow = style([
+  row,
+  {
+    background: theme.color.background.hover,
+    "@media": {
+      [pointer]: {
+        selectors: {
+          "&:hover": { background: theme.color.background.hover },
+        },
+      },
+    },
+  },
+]);
+
+const fade = keyframes({
+  from: {
+    boxShadow: `inset 0 0 0 100vmax ${theme.color.background.highlight}`,
+  },
+});
+
+// Over the row's background, so it fades out the same over a selected row
+export const flash = style({ animation: `${fade} 1600ms ${theme.ease.out}` });
 
 export const leading = style({
   display: "flex",
@@ -64,7 +180,14 @@ export const leading = style({
 // Holds the place of a missing avatar, so every title starts at the same x
 export const avatarSlot = style({ display: "flex", width: 20 });
 
-export const titleLine = style({ fontSize: 15, lineHeight: titleHeight });
+export const main = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
+  minWidth: 0,
+});
+
+export const titleLine = style({ fontSize: 14, lineHeight: titleHeight });
 
 export const title = style({
   fontWeight: 500,
@@ -89,13 +212,44 @@ globalStyle(`${title}:focus-visible::after`, {
 export const newActivity = style({ marginLeft: theme.spacing.small });
 
 export const meta = style({
-  fontSize: 13,
-  lineHeight: "20px",
+  fontSize: 12,
+  lineHeight: "18px",
   color: theme.color.foreground.subtle,
 });
 
+export const proposal = style([
+  meta,
+  { display: "flex", gap: theme.spacing.small, whiteSpace: "nowrap" },
+]);
+
+export const additions = style({
+  color: theme.color.foreground.positive,
+  fontVariantNumeric: "tabular-nums",
+});
+
+export const deletions = style({
+  color: theme.color.foreground.negative,
+  fontVariantNumeric: "tabular-nums",
+});
+
+export const summary = style({
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  color: theme.color.foreground.default,
+});
+
+export const badges = style({
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: theme.spacing.small,
+  marginTop: 2,
+  selectors: { "&:empty": { display: "none" } },
+});
+
 export const error = style({
-  fontSize: 13,
+  fontSize: 12,
   color: theme.color.foreground.negative,
   display: "-webkit-box",
   WebkitLineClamp: 2,
@@ -103,25 +257,12 @@ export const error = style({
   overflow: "hidden",
 });
 
-export const trailing = style({
-  display: "flex",
-  alignItems: "center",
-  gap: 12,
-  height: titleHeight,
-  "@media": {
-    [narrow]: { gridColumn: 2, height: "auto", marginTop: theme.spacing.tiny },
-  },
-});
-
-// Wide enough for "59 min ago", so the badges beside it line up from row to row
 export const time = style({
-  fontSize: 13,
+  fontSize: 12,
+  lineHeight: titleHeight,
   color: theme.color.foreground.subtle,
   fontVariantNumeric: "tabular-nums",
   whiteSpace: "nowrap",
-  minWidth: "5.5em",
-  textAlign: "right",
-  "@media": { [narrow]: { minWidth: 0 } },
 });
 
 export const merge = style({
@@ -131,7 +272,7 @@ export const merge = style({
   display: "inline-flex",
   alignItems: "center",
   gap: theme.spacing.tiny,
-  fontSize: 13,
+  fontSize: 12,
   fontWeight: 500,
   padding: "1px 10px",
   border: theme.border.default,
@@ -149,3 +290,26 @@ export const merge = style({
     },
   },
 });
+
+export const nothingSelected = style({
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  gap: theme.spacing.large,
+  paddingTop: "20vh",
+  color: theme.color.foreground.subtle,
+});
+
+export const shortcuts = style({
+  display: "grid",
+  gridTemplateColumns: "auto auto",
+  columnGap: theme.spacing.medium,
+  rowGap: theme.spacing.small,
+  alignItems: "center",
+  margin: 0,
+  fontSize: 13,
+});
+
+globalStyle(`${shortcuts} dt`, { justifySelf: "end" });
+
+globalStyle(`${shortcuts} dd`, { margin: 0 });
