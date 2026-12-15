@@ -177,7 +177,12 @@ export type ReviewInput = {
   event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
   body: string;
   commitId: string | null;
-  comments: Array<{ path: string; line: number; body: string }>;
+  comments: Array<{
+    path: string;
+    line: number;
+    body: string;
+    deleted: boolean;
+  }>;
 };
 
 export const submitReview = (
@@ -194,7 +199,7 @@ export const submitReview = (
     comments: review.comments.map((c) => ({
       path: c.path,
       line: c.line,
-      side: "RIGHT",
+      side: c.deleted ? "LEFT" : "RIGHT",
       body: c.body,
     })),
   });

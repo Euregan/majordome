@@ -18,6 +18,7 @@ import {
   toProposal,
   type Proposal,
 } from "./proposal";
+import { learnFromOwnComments } from "./scheduler";
 import { getSetting, SETTINGS } from "./settings";
 import { pollNow } from "./watcher";
 
@@ -128,6 +129,10 @@ export const approve = async (id: string) => {
         });
       }
       done.push("review submitted");
+      // Learning from the user's comments is a bonus: it never fails the approval
+      void learnFromOwnComments(id).catch((error: unknown) =>
+        console.error(`[learn ${id}]`, error),
+      );
     }
 
     if (item.kind === "TRIAGE_ISSUE") {

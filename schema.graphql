@@ -170,6 +170,10 @@ type ReviewComment {
   body: String!
   "Taken out of the review by you: never posted, kept so you can bring it back"
   removed: Boolean!
+  "Written by you, not Claude: Claude learns from it once the review is submitted"
+  mine: Boolean!
+  "On a line the PR removes"
+  deleted: Boolean!
   "The guidelines Claude says it applied in this comment"
   guidelineIds: [ID!]!
 }
@@ -290,6 +294,9 @@ input ReviewCommentInput {
   line: Int!
   body: String!
   removed: Boolean!
+  mine: Boolean!
+  "On a line the PR removes"
+  deleted: Boolean!
   guidelineIds: [ID!]!
 }
 

@@ -22,6 +22,10 @@ export type Proposal = {
     body: string;
     /** Taken out by the user: never posted, kept so they can bring it back and tell Claude why */
     removed: boolean;
+    /** Written by the user, not Claude: what Claude learns from once the review is submitted */
+    mine: boolean;
+    /** On a line the PR removes, so on the old version of the file */
+    deleted: boolean;
     guidelineIds: Array<string>;
   }>;
   prTitle: string | null;
@@ -69,6 +73,8 @@ export const toProposal = (raw: unknown): Proposal => {
       line: Number(c.line) || 1,
       body: string(c.body) ?? "",
       removed: c.removed === true,
+      mine: c.mine === true,
+      deleted: c.deleted === true,
       guidelineIds: strings(c.guidelineIds),
     })),
     prTitle: string(value.prTitle),
@@ -80,6 +86,10 @@ export const toProposal = (raw: unknown): Proposal => {
 /** The inline comments that get posted */
 export const postedComments = (proposal: Proposal) =>
   proposal.reviewComments.filter((c) => !c.removed && c.body.trim());
+
+/** The inline comments the user wrote themselves, among the ones that get posted */
+export const ownComments = (proposal: Proposal) =>
+  postedComments(proposal).filter((c) => c.mine);
 
 /**
  * Claude's output as a proposal. Dismissing a review comment ends its thread: the reply says why.
@@ -169,7 +179,13 @@ export const applyReviewDiscussion = (proposal: Proposal, output: unknown) => {
           if (!change) return current;
           // Claude drops a comment by emptying it: it stays, removed, so the user can bring it back
           return change.body.trim()
-            ? { ...change, id: current.id, removed: false }
+            ? {
+                ...change,
+                id: current.id,
+                removed: false,
+                mine: current.mine,
+                deleted: current.deleted,
+              }
             : { ...current, removed: true };
         }),
         ...changed
@@ -178,7 +194,13 @@ export const applyReviewDiscussion = (proposal: Proposal, output: unknown) => {
               c.body.trim() &&
               !proposal.reviewComments.some((current) => current.id === c.id),
           )
-          .map((c) => ({ ...c, id: randomUUID(), removed: false })),
+          .map((c) => ({
+            ...c,
+            id: randomUUID(),
+            removed: false,
+            mine: false,
+            deleted: false,
+          })),
       ],
     },
   };

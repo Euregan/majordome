@@ -18,7 +18,7 @@ import {
 } from "../github/pulls";
 import type { IssueSnapshot } from "../linear/client";
 import { contextDir, worktreeDir } from "../paths";
-import { postedComments, toProposal } from "../proposal";
+import { ownComments, postedComments, toProposal } from "../proposal";
 
 const quote = (text: string) =>
   text
@@ -374,7 +374,7 @@ export const REVIEW_DISCUSSION_SCHEMA: Schema = {
   },
 };
 
-/** The output of the run that only turns the user's reason for removing an inline comment into a rule */
+/** The output of the runs that only turn what the user did to the review (a comment removed, comments of their own) into rules */
 export const REMOVAL_SCHEMA: Schema = {
   type: "object",
   additionalProperties: false,
@@ -383,7 +383,7 @@ export const REMOVAL_SCHEMA: Schema = {
     answer: {
       type: "string",
       description:
-        "One or two sentences for the user: the rule you propose, or why their reason is not a rule",
+        "One or two sentences for the user: the rules you propose, or why there is none to propose",
     },
     rules,
   },
@@ -412,7 +412,8 @@ export const reviewDiscussionTask = (item: ItemWithRepo, run: Run) => {
     quote(proposal.reviewBody?.trim() || "(none)"),
     "and these inline comments:",
     ...postedComments(proposal).map(
-      (c) => `\n${c.id} on ${c.path}:${c.line}:\n${quote(c.body)}`,
+      (c) =>
+        `\n${c.id} on ${c.path}:${c.line}${c.mine ? " (written by the user)" : ""}:\n${quote(c.body)}`,
     ),
     "",
     "The user's message:",
@@ -437,6 +438,20 @@ export const removalTask = (item: ItemWithRepo, run: Run) => {
     "Only decide whether their reason is a durable preference, and return the rule to propose if it is.",
   ].join("\n");
 };
+
+/** The inline comments the user added themselves to the review Claude proposed, once it is submitted */
+export const ownCommentsTask = (item: ItemWithRepo) =>
+  [
+    "The user submitted the review. They wrote these inline comments themselves, on top of what you proposed:",
+    ...ownComments(toProposal(item.proposal)).map(
+      (c) =>
+        `\n${c.path}:${c.line}${c.deleted ? " (a line the PR removes)" : ""}:\n${quote(c.body)}`,
+    ),
+    "",
+    "The review is posted: change nothing. You may read the code they point at to understand them.",
+    "Each is something you did not raise. Decide which of them show what the user wants caught in every review like this one, not a one-off remark about this PR, and return the rules to propose.",
+    "Check the guidelines you already have first: rewrite the one that should have made you raise it rather than adding a near duplicate.",
+  ].join("\n");
 
 const threadLocation = (thread: { path: string; line: number | null }) =>
   `${thread.path}${thread.line ? `:${thread.line}` : ""}`;

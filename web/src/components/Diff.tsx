@@ -7,12 +7,28 @@ import { theme } from "../theme.css";
 import * as ui from "../ui.css";
 
 type FileDiff = { path: string; status: string; patch: string };
-type Comment = { path: string; line: number; body: string };
+type Comment = {
+  id: string;
+  path: string;
+  line: number;
+  body: string;
+  mine: boolean;
+  deleted: boolean;
+};
 
 // Above this many files, only files with comments start expanded
 const EXPAND_ALL_UP_TO = 30;
 
-const Note = ({ body }: { body: string }) => (
+const Note = ({
+  comment,
+  onChange,
+  onRemove,
+}: {
+  comment: Comment;
+  /** Given for a comment of the user's that can still be edited */
+  onChange?: (body: string) => void;
+  onRemove?: () => void;
+}) => (
   <div
     style={{
       margin: "6px 12px",
@@ -34,9 +50,26 @@ const Note = ({ body }: { body: string }) => (
         marginBottom: 4,
       }}
     >
-      <MessageSquare size={12} /> Claude's comment
+      <MessageSquare size={12} />{" "}
+      {comment.mine ? "Your comment" : "Claude's comment"}
+      {onRemove && (
+        <button style={{ marginLeft: "auto" }} onClick={onRemove}>
+          Remove
+        </button>
+      )}
     </div>
-    {body}
+    {onChange ? (
+      <textarea
+        className={ui.textarea}
+        // A comment just added from the gutter is written right away
+        autoFocus={!comment.body}
+        placeholder="Your comment. Claude learns from it once the review is submitted"
+        value={comment.body}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    ) : (
+      comment.body
+    )}
   </div>
 );
 
@@ -78,7 +111,7 @@ export const Hunk = ({ path, hunk }: { path: string; hunk: string }) => {
 };
 
 type Annotation =
-  { type: "comment"; body: string } | { type: "hunk"; hunk: string };
+  { type: "comment"; comment: Comment } | { type: "hunk"; hunk: string };
 
 // The line right above the hunk's first change; 0, above the whole file, when the hunk has no leading context
 const hunkAnnotation = (hunk: string): DiffLineAnnotation<Annotation> => {
@@ -100,6 +133,9 @@ export const Diff = ({
   onDiscard,
   discardDisabled = false,
   onDiscuss,
+  onComment,
+  onCommentChange,
+  onCommentRemove,
   footer,
 }: {
   files: Array<FileDiff>;
@@ -107,6 +143,10 @@ export const Diff = ({
   onDiscard?: (path: string, hunk: string) => void;
   discardDisabled?: boolean;
   onDiscuss?: (path: string, hunk: string) => void;
+  /** Adds a comment of the user's on a line: one the PR removes when `deleted` */
+  onComment?: (path: string, line: number, deleted: boolean) => void;
+  onCommentChange?: (id: string, body: string) => void;
+  onCommentRemove?: (id: string) => void;
   /** Shown under a file's changes, even when the file is collapsed */
   footer?: (path: string) => ReactNode;
 }) => {
@@ -193,20 +233,40 @@ export const Diff = ({
                     diffStyle: split ? "split" : "unified",
                     overflow: "wrap",
                     disableFileHeader: true,
+                    enableGutterUtility: !!onComment,
+                    onGutterUtilityClick:
+                      onComment &&
+                      ((range) =>
+                        onComment(
+                          file.path,
+                          range.end,
+                          (range.endSide ?? range.side) === "deletions",
+                        )),
                   }}
                   lineAnnotations={[
                     ...fileComments.map<DiffLineAnnotation<Annotation>>(
                       (c) => ({
-                        side: "additions",
+                        side: c.deleted ? "deletions" : "additions",
                         lineNumber: c.line,
-                        metadata: { type: "comment", body: c.body },
+                        metadata: { type: "comment", comment: c },
                       }),
                     ),
                     ...hunks.map(hunkAnnotation),
                   ]}
                   renderAnnotation={({ metadata }) =>
                     metadata.type === "comment" ? (
-                      <Note body={metadata.body} />
+                      <Note
+                        comment={metadata.comment}
+                        {...(metadata.comment.mine && {
+                          onChange:
+                            onCommentChange &&
+                            ((body) =>
+                              onCommentChange(metadata.comment.id, body)),
+                          onRemove:
+                            onCommentRemove &&
+                            (() => onCommentRemove(metadata.comment.id)),
+                        })}
+                      />
                     ) : (
                       <HunkActions>
                         {discardable && (

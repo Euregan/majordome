@@ -1,4 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { Link } from "wouter";
 import {
   ArrowLeft,
@@ -73,6 +80,8 @@ type Draft = {
     line: number;
     body: string;
     removed: boolean;
+    mine: boolean;
+    deleted: boolean;
     guidelineIds: Array<string>;
   }>;
   prTitle: string;
@@ -357,11 +366,11 @@ const CommentsOverview = ({
 /** The PR's own changes. Fetched once (big PRs are heavy), not on every refresh. */
 const PullRequestDiff = ({
   id,
-  comments,
-}: {
-  id: string;
-  comments: Array<{ path: string; line: number; body: string }>;
-}) => {
+  ...diff
+}: { id: string } & Pick<
+  ComponentProps<typeof Diff>,
+  "comments" | "onComment" | "onCommentChange" | "onCommentRemove"
+>) => {
   const [loading, error, item] = useWorkItemQuery(
     [{ pullDiff: ["path", "status", "patch"] }],
     { id },
@@ -373,7 +382,7 @@ const PullRequestDiff = ({
       {loading && !item && <p className={ui.subtle}>Loading diff…</p>}
       {item && (
         <Suspense fallback={<p className={ui.subtle}>Loading diff…</p>}>
-          <Diff files={item.pullDiff} comments={comments} />
+          <Diff files={item.pullDiff} {...diff} />
         </Suspense>
       )}
     </section>
@@ -426,6 +435,8 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
               "line",
               "body",
               "removed",
+              "mine",
+              "deleted",
               "guidelineIds",
             ],
           },
@@ -621,6 +632,12 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
     setDraft((d) => (d ? { ...d, ...change } : d));
     setDirty(true);
   };
+  // Nothing to learn from taking back a comment of your own: it just goes
+  const removeOwnComment = (commentId: string) =>
+    draft &&
+    edit({
+      reviewComments: draft.reviewComments.filter((c) => c.id !== commentId),
+    });
 
   // Moves on right away: a failed approval puts the item back in the list, with its error
   const doApprove = async () => {
@@ -1138,6 +1155,9 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                         {comment.removed && (
                           <span className={ui.badge}>Removed</span>
                         )}
+                        {comment.mine && (
+                          <span className={ui.badge}>Yours</span>
+                        )}
                         {!open && (
                           <span className={`${ui.subtle} ${css.ellipsis}`}>
                             {comment.body.trim().split("\n")[0]}
@@ -1147,6 +1167,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                       <button
                         disabled={!canEdit}
                         onClick={() => {
+                          if (comment.mine) return removeOwnComment(comment.id);
                           change({ removed: !comment.removed });
                           // Stays open as it is removed, for the reason to be asked right there
                           setOpen(true);
@@ -1170,34 +1191,36 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                           />
                         )}
                         {ruleChips(comment.guidelineIds)}
-                        <Discussion
-                          // Removing a comment asks why right away, where a kept one waits to be asked about
-                          key={String(comment.removed)}
-                          turns={commentTurns(comment.id)}
-                          startOpen={comment.removed}
-                          placeholder={
-                            comment.removed
-                              ? "Why? If it's how you want reviews done, Claude proposes a rule"
-                              : "Ask Claude why, or tell it what to change in the review"
-                          }
-                          disabled={!canEdit || saving}
-                          after={rulesAfter}
-                          onSend={async (message) => {
-                            // Claude reads the review as saved
-                            if (dirty) await save();
-                            await (comment.removed
-                              ? explainRemoval({
-                                  id,
-                                  commentId: comment.id,
-                                  why: message,
-                                })
-                              : discussComment({
-                                  id,
-                                  commentId: comment.id,
-                                  message,
-                                }));
-                          }}
-                        />
+                        {!comment.mine && (
+                          <Discussion
+                            // Removing a comment asks why right away, where a kept one waits to be asked about
+                            key={String(comment.removed)}
+                            turns={commentTurns(comment.id)}
+                            startOpen={comment.removed}
+                            placeholder={
+                              comment.removed
+                                ? "Why? If it's how you want reviews done, Claude proposes a rule"
+                                : "Ask Claude why, or tell it what to change in the review"
+                            }
+                            disabled={!canEdit || saving}
+                            after={rulesAfter}
+                            onSend={async (message) => {
+                              // Claude reads the review as saved
+                              if (dirty) await save();
+                              await (comment.removed
+                                ? explainRemoval({
+                                    id,
+                                    commentId: comment.id,
+                                    why: message,
+                                  })
+                                : discussComment({
+                                    id,
+                                    commentId: comment.id,
+                                    message,
+                                  }));
+                            }}
+                          />
+                        )}
                       </>
                     )}
                   </div>
@@ -1223,7 +1246,9 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                 <button
                   disabled={!feedback.trim() || starting}
                   onClick={() =>
-                    runItem({ id, feedback })
+                    // Claude keeps the comments you wrote yourself through a revision: as saved
+                    (dirty ? save() : Promise.resolve())
+                      .then(() => runItem({ id, feedback }))
                       .then(() => {
                         setFeedback("");
                         setDirty(false);
@@ -1289,6 +1314,32 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
           key={runs.find((run) => run.sessionId)?.id ?? "none"}
           id={id}
           comments={posted(draft?.reviewComments ?? [])}
+          {...(canEdit &&
+            draft && {
+              onComment: (path, line, deleted) =>
+                edit({
+                  reviewComments: [
+                    ...draft.reviewComments,
+                    {
+                      id: crypto.randomUUID(),
+                      path,
+                      line,
+                      body: "",
+                      removed: false,
+                      mine: true,
+                      deleted,
+                      guidelineIds: [],
+                    },
+                  ],
+                }),
+              onCommentChange: (commentId, body) =>
+                edit({
+                  reviewComments: draft.reviewComments.map((c) =>
+                    c.id === commentId ? { ...c, body } : c,
+                  ),
+                }),
+              onCommentRemove: removeOwnComment,
+            })}
         />
       )}
 

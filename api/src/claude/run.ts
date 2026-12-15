@@ -36,7 +36,6 @@ import {
   guidelinesFor,
   OUTPUT_SCHEMAS,
   REMOVAL_SCHEMA,
-  removalTask,
   REVIEW_DISCUSSION_SCHEMA,
   reviewDiscussionTask,
 } from "./prompts";
@@ -212,20 +211,21 @@ const proposeRules = async (item: ItemWithRepo, run: Run, output: unknown) => {
 };
 
 /**
- * Turns the user's reason for removing an inline comment into a proposed rule, on a fork of the
- * session behind the proposal: the session and the proposal stay as they are, so the user keeps
- * reviewing meanwhile.
+ * Turns what the user did to the review (a comment removed, comments of their own) into proposed
+ * rules, on a fork of the session behind the proposal: the session and the proposal stay as they
+ * are, so the user keeps reviewing meanwhile.
  */
-export const learnFromRemoval = async (
+export const learn = async (
   item: ItemWithRepo,
   run: Run,
   sessionId: string,
+  task: (item: ItemWithRepo, run: Run) => string,
 ) => {
   try {
     let output: unknown = null;
     let failure: string | null = null;
     for await (const message of query({
-      prompt: removalTask(item, run),
+      prompt: task(item, run),
       options: {
         ...(await sessionOptions(item, await localCheckout(item.repository))),
         resume: sessionId,
@@ -444,8 +444,16 @@ export const runClaude = async (
       return;
     }
 
+    const revised = proposalFromClaude(output);
     const proposal = {
-      ...proposalFromClaude(output),
+      ...revised,
+      reviewComments: [
+        ...revised.reviewComments,
+        // A revision is of the review the user is working on: their own comments stay in it
+        ...(run.feedback
+          ? toProposal(item.proposal).reviewComments.filter((c) => c.mine)
+          : []),
+      ],
       edited: false,
       worktreeHash: await worktreeHash(item.id),
     };

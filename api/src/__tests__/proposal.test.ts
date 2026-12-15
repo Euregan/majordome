@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyDiscussion,
   applyReviewDiscussion,
+  ownComments,
   postedComments,
   proposalFromClaude,
   proposalStarted,
@@ -186,6 +187,8 @@ describe("applyReviewDiscussion", () => {
       line: 12,
       body,
       removed: false,
+      mine: false,
+      deleted: false,
       guidelineIds: [],
     });
     const proposal = toProposal({
@@ -248,6 +251,27 @@ describe("applyReviewDiscussion", () => {
       "Also check null",
     ]);
     expect(["a", "b", ""]).not.toContain(added[2].id);
+  });
+});
+
+describe("ownComments", () => {
+  it("keeps the user's comments that get posted, still theirs after Claude rewords one", () => {
+    const proposal = toProposal({
+      reviewComments: [
+        { id: "a", path: "a.ts", line: 1, body: "Claude's" },
+        { id: "b", path: "a.ts", line: 2, body: "Mine", mine: true },
+        { id: "c", path: "a.ts", line: 3, body: "", mine: true },
+      ],
+    });
+    expect(ownComments(proposal).map((c) => c.id)).toEqual(["b"]);
+    expect(
+      ownComments(
+        applyReviewDiscussion(proposal, {
+          answer: "Reworded",
+          reviewComments: [{ id: "b", path: "a.ts", line: 2, body: "Ours" }],
+        }).proposal,
+      ).map((c) => c.body),
+    ).toEqual(["Ours"]);
   });
 });
 

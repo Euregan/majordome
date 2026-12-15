@@ -1,7 +1,8 @@
 import { db } from "./database";
-import { learnFromRemoval, runClaude, runningCount } from "./claude/run";
+import { ownCommentsTask, removalTask } from "./claude/prompts";
+import { learn, runClaude, runningCount } from "./claude/run";
 import type { PullSnapshot } from "./github/pulls";
-import { toProposal } from "./proposal";
+import { ownComments, toProposal } from "./proposal";
 import { getNumberSetting, SETTINGS } from "./settings";
 
 /** The run whose Claude Code session the current proposal comes from: revisions and discussions resume it */
@@ -158,7 +159,28 @@ export const explainRemoval = async (
       feedback: why.trim(),
     },
   });
-  void learnFromRemoval(item, run, session.sessionId);
+  void learn(item, run, session.sessionId, removalTask);
+};
+
+/** Has Claude propose rules from the inline comments the user added themselves to the review they just submitted */
+export const learnFromOwnComments = async (id: string) => {
+  const item = await db.workItem.findUniqueOrThrow({
+    where: { id },
+    include: { repository: true },
+  });
+  const comments = ownComments(toProposal(item.proposal));
+  const session = await latestSession(id);
+  if (comments.length === 0 || !session?.sessionId) return;
+  const run = await db.run.create({
+    data: {
+      workItemId: id,
+      trigger: "Your own comments in the review",
+      feedback: comments
+        .map((c) => `${c.path}:${c.line}\n${c.body.trim()}`)
+        .join("\n\n"),
+    },
+  });
+  void learn(item, run, session.sessionId, ownCommentsTask);
 };
 
 export const startScheduler = async () => {
