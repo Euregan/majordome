@@ -314,12 +314,11 @@ describe("prepareWorktree", () => {
   it("leaves the base's conflicts in the worktree for Claude", async () => {
     const { repo, worktree } = setup("prepare-conflict");
     const { prepareWorktree } = await import("../git");
-    const prepared = await prepareWorktree(
-      "prepare-conflict",
-      repo,
-      { kind: "branch", branch: "feature", mergeBase: "main" },
-      { token: "unused" },
-    );
+    const prepared = await prepareWorktree("prepare-conflict", repo, {
+      kind: "branch",
+      branch: "feature",
+      mergeBase: "main",
+    });
     expect(prepared.conflicts).toEqual(["a.txt"]);
     expect(readFileSync(path.join(worktree, "a.txt"), "utf8")).toContain(
       "<<<<<<<",

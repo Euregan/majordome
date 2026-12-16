@@ -30,11 +30,13 @@ docker run --rm -v "$PWD":/w -w /w/web node:24 npx enodia
 docker compose up
 ```
 
+Git clones, fetches and pushes over SSH, with the keys of the ssh-agent in the shell you run `docker compose up` from (its `SSH_AUTH_SOCK` is mounted into the api container): add your GitHub key to it first. If the agent restarts, run `docker compose up -d --force-recreate api` to mount its new socket.
+
 The api applies pending database migrations each time it starts. After pulling changes, run the three `docker run` lines again, then `docker compose restart api`.
 
 Open http://localhost:5180 → Settings:
 
-1. **GitHub**: a personal access token (classic with `repo` + `user:email`, or fine-grained with read/write contents and pull requests, read checks and actions).
+1. **GitHub**: a personal access token for the API (classic with `repo` + `user:email`, or fine-grained with read/write pull requests, read contents, checks and actions).
 2. **Repositories** to watch, and for each the CI jobs to ignore: their failures count as passing, so they don't make a PR need work and Claude isn't asked to fix them.
 3. **Linear** (optional): a personal API key, then tick the teams to watch and the repository each team's fixes go to.
 
@@ -82,7 +84,7 @@ Under `data/` (gitignored): `repos/` (bare clones), `worktrees/<item>` (where Cl
 
 ### Keeping Claude's hands off git
 
-- The GitHub token is only ever passed to git as a per-command HTTP header, never stored in a repo config or given to Claude. Claude's process gets a minimal environment (no database URL, no tokens other than its own).
+- Git authenticates over SSH through your ssh-agent, whose socket only Majordome's own git commands are pointed at, and the GitHub token only goes to the API. Claude's process gets a minimal environment (no database URL, no `SSH_AUTH_SOCK`, no tokens other than its own). The socket is still in the container, so this keeps the agent from being handed to Claude, not from a run that goes looking for it.
 - `git commit/add/push/reset/checkout/merge/...` and `gh` are in Claude Code's disallowed tools, and the system prompt says why. After each run Majordome undoes any commit and unstages everything anyway.
 - Reviews run with Edit/Write disabled.
 - For merge conflicts, Majordome itself runs `git merge --no-commit origin/<base>` before Claude starts; Claude resolves the markers, and the merge commit is made on approval.

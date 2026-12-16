@@ -74,8 +74,9 @@ const Github = () => {
             (opens with the right scopes ticked). A personal access token:
             classic with the <code>repo</code> scope (and{" "}
             <code>user:email</code> to find your commit email), or fine-grained
-            with read/write on contents and pull requests and read on checks and
-            actions, for the repositories below.
+            with read/write on pull requests and read on contents, checks and
+            actions, for the repositories below. Git itself goes over SSH, with
+            the keys of the ssh-agent Majordome was started from.
           </p>
           <div className={ui.row}>
             <input

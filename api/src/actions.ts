@@ -84,7 +84,6 @@ export const approve = async (id: string) => {
         item.branch!,
         proposal.commitMessage?.trim() || "Address review feedback",
         commitAuthor,
-        { token },
       );
       if (pushed) done.push("pushed");
       for (const reply of proposal.replies) {
@@ -142,7 +141,6 @@ export const approve = async (id: string) => {
         item.branch!,
         proposal.commitMessage?.trim() || `Fix ${issue.identifier}`,
         commitAuthor,
-        { token },
       );
       if (!pushed)
         throw new Error(

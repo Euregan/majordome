@@ -91,7 +91,7 @@ const CONNECTORS = (process.env.CLAUDE_CONNECTORS ?? "")
 
 /**
  * Claude gets a minimal environment: no database URL, no GitHub or Linear
- * token. HOME is kept under data/ so sessions survive restarts (for revisions).
+ * token, no SSH agent. HOME is kept under data/ so sessions survive restarts (for revisions).
  */
 const claudeEnv = () => {
   const env: Record<string, string> = {
@@ -359,7 +359,6 @@ export const runClaude = async (
         item.id,
         item.repository,
         worktreeSpec(item),
-        { token },
       );
       prompt = await buildTask(item, login, token, worktree.conflicts);
       if (run.feedback)

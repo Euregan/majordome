@@ -8,23 +8,10 @@ import { contextDir, repoDir, worktreeDir } from "./paths";
 
 const run = promisify(execFile);
 
-export type GitAuth = { token: string };
+// Pinned to GitHub's published host keys, so no first connection is trusted blindly
+const SSH_COMMAND = `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${path.join(import.meta.dirname, "github", "known_hosts")}`;
 
-/**
- * The GitHub token is passed per command as an HTTP header, never written to
- * the repository config, so Claude (which runs in the worktrees) can't read it.
- */
-const authArgs = (auth?: GitAuth) =>
-  auth
-    ? [
-        "-c",
-        "credential.helper=",
-        "-c",
-        `http.https://github.com/.extraheader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${auth.token}`).toString("base64")}`,
-      ]
-    : [];
-
-type GitOptions = { auth?: GitAuth; allowFailure?: boolean; input?: string };
+type GitOptions = { allowFailure?: boolean; input?: string };
 
 export function git(
   cwd: string,
@@ -42,10 +29,14 @@ export async function git(
   options: GitOptions = {},
 ): Promise<string | null> {
   try {
-    const running = run("git", [...authArgs(options.auth), ...args], {
+    const running = run("git", args, {
       cwd,
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_SSH_COMMAND: SSH_COMMAND,
+      },
     });
     if (options.input !== undefined) running.child.stdin?.end(options.input);
     return (await running).stdout;
@@ -62,19 +53,18 @@ type Repo = { owner: string; name: string };
 // run is still cloning fetches before the refspec is set, and origin/<branch> doesn't exist
 const cloneLocks = new Map<string, Promise<unknown>>();
 
-const syncClone = async (dir: string, repo: Repo, auth: GitAuth) => {
+const syncClone = async (dir: string, repo: Repo) => {
+  const url = `git@github.com:${repo.owner}/${repo.name}.git`;
   if (!existsSync(dir)) {
     await mkdir(path.dirname(dir), { recursive: true });
-    await git(
-      path.dirname(dir),
-      [
-        "clone",
-        "--bare",
-        `https://github.com/${repo.owner}/${repo.name}.git`,
-        dir,
-      ],
-      { auth },
-    );
+    await git(path.dirname(dir), ["clone", "--bare", url, dir]);
+  } else if (
+    (await git(dir, ["remote", "get-url", "origin"])).startsWith(
+      "https://github.com/",
+    )
+  ) {
+    // Clones made over HTTPS would need the token, which git never gets
+    await git(dir, ["remote", "set-url", "origin", url]);
   }
   // Bare clones map branches to refs/heads; track them as remote branches instead,
   // so the local branches used by worktrees don't clash with fetches
@@ -83,16 +73,16 @@ const syncClone = async (dir: string, repo: Repo, auth: GitAuth) => {
     "remote.origin.fetch",
     "+refs/heads/*:refs/remotes/origin/*",
   ]);
-  await git(dir, ["fetch", "origin", "--prune"], { auth });
+  await git(dir, ["fetch", "origin", "--prune"]);
   return dir;
 };
 
 /** A bare clone per repository, shared by the items' worktrees */
-export const ensureClone = (repo: Repo, auth: GitAuth) => {
+export const ensureClone = (repo: Repo) => {
   const dir = repoDir(repo.owner, repo.name);
   const synced = (cloneLocks.get(dir) ?? Promise.resolve())
     .catch(() => undefined)
-    .then(() => syncClone(dir, repo, auth));
+    .then(() => syncClone(dir, repo));
   cloneLocks.set(dir, synced);
   return synced;
 };
@@ -162,9 +152,8 @@ export const prepareWorktree = async (
   itemId: string,
   repo: Repo,
   spec: WorktreeSpec,
-  auth: GitAuth,
 ): Promise<PreparedWorktree> => {
-  const clone = await ensureClone(repo, auth);
+  const clone = await ensureClone(repo);
   const worktree = worktreeDir(itemId);
   const context = contextDir(itemId);
   await rm(context, { recursive: true, force: true });
@@ -174,9 +163,7 @@ export const prepareWorktree = async (
 
   if (spec.kind === "pull") {
     const ref = `refs/majordome/pr-${spec.number}`;
-    await git(clone, ["fetch", "origin", `+pull/${spec.number}/head:${ref}`], {
-      auth,
-    });
+    await git(clone, ["fetch", "origin", `+pull/${spec.number}/head:${ref}`]);
     await addOrReset(clone, worktree, ref, null);
   } else if (spec.kind === "branch") {
     await addOrReset(clone, worktree, `origin/${spec.branch}`, spec.branch);
@@ -381,7 +368,6 @@ export const commitAndPush = async (
   branch: string,
   message: string,
   author: Author,
-  auth: GitAuth,
 ) => {
   const worktree = worktreeDir(itemId);
   await git(worktree, ["add", "-A"]);
@@ -403,9 +389,7 @@ export const commitAndPush = async (
     "-m",
     message,
   ]);
-  await git(worktree, ["push", "origin", `HEAD:refs/heads/${branch}`], {
-    auth,
-  });
+  await git(worktree, ["push", "origin", `HEAD:refs/heads/${branch}`]);
   return true;
 };
 

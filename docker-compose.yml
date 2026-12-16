@@ -17,6 +17,8 @@ services:
     working_dir: /home/node/majordome/api
     volumes:
       - .:/home/node/majordome
+      # Git reaches GitHub over SSH with the keys of your ssh-agent
+      - ${SSH_AUTH_SOCK:?Majordome needs an ssh-agent holding your GitHub key}:/run/ssh-agent.sock
     ports:
       - 127.0.0.1:3100:3100
     environment:
@@ -24,6 +26,7 @@ services:
       NODE_ENV: development
       DATA_DIR: /home/node/majordome/data
       DATABASE_URL: postgresql://user:password@db:5432/majordome
+      SSH_AUTH_SOCK: /run/ssh-agent.sock
       # From ./.env: `claude setup-token` for a Claude subscription, or an API key (both unused after a `claude auth login`)
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
