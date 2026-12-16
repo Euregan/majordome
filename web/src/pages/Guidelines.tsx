@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { Link } from "wouter";
 import {
   useDeleteGuidelineMutation,
-  useGuidelineProposalsQuery,
+  useGuidelineProposalsSubscription,
   useGuidelinesQuery,
 } from "../api";
 import { RuleProposal } from "../components/Rules";
@@ -35,19 +35,15 @@ export const Guidelines = () => {
     ],
     { fetchPolicy: "cache-and-network" },
   );
-  const [, proposalsError, proposals, refetchProposals] =
-    useGuidelineProposalsQuery(
-      [
-        "id",
-        "title",
-        "body",
-        "kind",
-        { repository: ["id", "owner", "name"] },
-        { guideline: ["title", "body"] },
-        { workItem: ["id", "title"] },
-      ],
-      { fetchPolicy: "cache-and-network" },
-    );
+  const [, proposalsError, proposals] = useGuidelineProposalsSubscription([
+    "id",
+    "title",
+    "body",
+    "kind",
+    { repository: ["id", "owner", "name"] },
+    { guideline: ["title", "body"] },
+    { workItem: ["id", "title"] },
+  ]);
   const [remove] = useDeleteGuidelineMutation([async () => refetch()]);
   const [editing, setEditing] = useState<string | null>(null);
 
@@ -90,13 +86,7 @@ export const Guidelines = () => {
               >
                 From {proposal.workItem.title}
               </Link>
-              <RuleProposal
-                proposal={proposal}
-                onDone={() => {
-                  refetchProposals();
-                  refetch();
-                }}
-              />
+              <RuleProposal proposal={proposal} onDone={refetch} />
             </div>
           ))}
         </section>

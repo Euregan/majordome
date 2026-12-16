@@ -2,10 +2,12 @@ import { EventEmitter } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /**
- * A write to a work item, or only to what its page shows (its runs, its worktree).
- * `itemId` is null when the write may have touched any item.
+ * A write to a work item, or only to what its page shows (its runs, its worktree), with
+ * `itemId` null when the write may have touched any item; or a write to the proposed rules.
  */
-type Change = { itemId: string | null; listed: boolean };
+type Change =
+  | { on: "item"; itemId: string | null; listed: boolean }
+  | { on: "guidelineProposals" };
 
 // Every write goes through this process, so an in-process emitter reaches every subscription
 const changes = new EventEmitter().setMaxListeners(0);
@@ -15,10 +17,17 @@ const SETTLE_MS = 200;
 const FINGERPRINT_MS = 3000;
 
 export const itemChanged = (itemId: string | null) =>
-  changes.emit("change", { itemId, listed: true } satisfies Change);
+  changes.emit("change", { on: "item", itemId, listed: true } satisfies Change);
 
 export const itemPageChanged = (itemId: string | null) =>
-  changes.emit("change", { itemId, listed: false } satisfies Change);
+  changes.emit("change", {
+    on: "item",
+    itemId,
+    listed: false,
+  } satisfies Change);
+
+export const guidelineProposalsChanged = () =>
+  changes.emit("change", { on: "guidelineProposals" } satisfies Change);
 
 /**
  * Streams `load()`: now, then again after the changes `follows` accepts. `fingerprint`

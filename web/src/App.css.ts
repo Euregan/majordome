@@ -1,4 +1,4 @@
-import { globalStyle, style } from "@vanilla-extract/css";
+import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 import { theme } from "./theme.css";
 
 export const contentWidth = 1100;
@@ -57,6 +57,28 @@ export const link = style({
 // The icons are enough on a phone, where the labels would push the nav onto two lines
 export const linkLabel = style({
   "@media": { [narrow]: { display: "none" } },
+});
+
+const appear = keyframes({ from: { opacity: 0, transform: "scale(0.9)" } });
+const fade = keyframes({ from: { opacity: 0 } });
+
+export const pending = style({
+  minWidth: 16,
+  boxSizing: "border-box",
+  padding: `0 ${theme.spacing.tiny}`,
+  borderRadius: 999,
+  background: theme.color.foreground.active,
+  color: theme.color.foreground.inverted,
+  fontSize: 11,
+  fontWeight: 600,
+  lineHeight: "16px",
+  textAlign: "center",
+  fontVariantNumeric: "tabular-nums",
+  // Rules are proposed during runs, while the user is elsewhere: the entrance says there are new ones
+  animation: `${appear} 200ms ${theme.ease.out}`,
+  "@media": {
+    "(prefers-reduced-motion: reduce)": { animation: `${fade} 200ms ease` },
+  },
 });
 
 export const activeLink = style([

@@ -332,6 +332,8 @@ type Subscription {
   workItems(all: Boolean): [WorkItem!]!
   "The item: now, and again each time it, its runs or its worktree change"
   workItem(id: ID!): WorkItem
+  "The rules `guidelineProposals` returns: now, and again each time one is proposed, saved or dismissed"
+  guidelineProposals: [GuidelineProposal!]!
 }
 
 type Mutation {

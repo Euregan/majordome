@@ -165,6 +165,15 @@ const findWorkItem = (id: string) =>
     .findUnique({ where: { id }, include: { repository: true } })
     .then((item) => item ?? undefined);
 
+const guidelineProposals = () =>
+  db.guidelineProposal.findMany({
+    orderBy: { createdAt: "asc" },
+    include: {
+      guideline: { include: { repository: true } },
+      repository: true,
+    },
+  });
+
 const { listener, subscriptionServer } = server()({
   Repository: {},
   WorkItem: {
@@ -358,14 +367,7 @@ const { listener, subscriptionServer } = server()({
         orderBy: { createdAt: "asc" },
         include: { repository: true },
       }),
-    guidelineProposals: () =>
-      db.guidelineProposal.findMany({
-        orderBy: { createdAt: "asc" },
-        include: {
-          guideline: { include: { repository: true } },
-          repository: true,
-        },
-      }),
+    guidelineProposals,
     workItems: (args) => workItems(args?.all),
     workItem: ({ id }) => findWorkItem(id),
     setting: async ({ key }) =>
@@ -605,15 +607,19 @@ const { listener, subscriptionServer } = server()({
     workItems: (args) =>
       live(
         () => workItems(args?.all),
-        (change) => change.listed,
+        (change) => change.on === "item" && change.listed,
       ),
     workItem: ({ id }) =>
       live(
         () => findWorkItem(id),
-        (change) => change.itemId === id || change.itemId === null,
+        (change) =>
+          change.on === "item" &&
+          (change.itemId === id || change.itemId === null),
         // The user can edit the worktree in their editor, or resume the session from their clone
         () => worktreeHash(id),
       ),
+    guidelineProposals: () =>
+      live(guidelineProposals, (change) => change.on === "guidelineProposals"),
   },
 });
 

@@ -1,12 +1,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { itemChanged, itemPageChanged, live } from "../live";
+import {
+  guidelineProposalsChanged,
+  itemChanged,
+  itemPageChanged,
+  live,
+} from "../live";
 
 const setup = (fingerprint?: () => Promise<string>) => {
   let loads = 0;
   const stream = live(
     async () => ++loads,
-    (change) => change.itemId === "followed" || change.itemId === null,
+    (change) =>
+      change.on === "item" &&
+      (change.itemId === "followed" || change.itemId === null),
     fingerprint,
   );
   return { stream, loads: () => loads };
@@ -34,12 +41,13 @@ describe("live", () => {
     await stream.return?.();
   });
 
-  it("ignores changes to other items", async () => {
+  it("ignores changes to other items and to the proposed rules", async () => {
     const { stream } = setup();
     await stream.next();
     const next = stream.next();
     itemChanged("other");
     itemPageChanged("other");
+    guidelineProposalsChanged();
     expect(await settlesWithin(next, 500)).toBe(false);
     itemChanged("followed");
     expect(await next).toEqual({ done: false, value: 2 });

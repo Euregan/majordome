@@ -14,7 +14,7 @@ import {
   useColorModeSetting,
   type ColorMode,
 } from "./colorMode";
-import { useConnectionsQuery } from "./api";
+import { useConnectionsQuery, useGuidelineProposalsSubscription } from "./api";
 import { Avatar } from "./components/Avatar";
 import { Inbox } from "./pages/Inbox";
 import { Guidelines } from "./pages/Guidelines";
@@ -26,21 +26,37 @@ const NavLink = ({
   icon,
   label,
   active,
+  pending = 0,
 }: {
   href: string;
   icon: ReactNode;
   label: string;
   active: boolean;
+  pending?: number;
 }) => (
   <Link
     href={href}
     className={active ? style.activeLink : style.link}
-    aria-label={label}
+    aria-label={pending > 0 ? `${label}, ${pending} to review` : label}
   >
     {icon}
     <span className={style.linkLabel}>{label}</span>
+    {pending > 0 && <span className={style.pending}>{pending}</span>}
   </Link>
 );
+
+const GuidelinesLink = ({ active }: { active: boolean }) => {
+  const [, , proposals] = useGuidelineProposalsSubscription(["id"]);
+  return (
+    <NavLink
+      href="/guidelines"
+      icon={<BookText size={16} />}
+      label="Guidelines"
+      active={active}
+      pending={proposals?.length}
+    />
+  );
+};
 
 const MODES: Array<{ mode: ColorMode; label: string; icon: ReactNode }> = [
   { mode: "system", label: "Match the system", icon: <Monitor size={16} /> },
@@ -96,12 +112,7 @@ const App = () => {
           label="Inbox"
           active={home || item !== null}
         />
-        <NavLink
-          href="/guidelines"
-          icon={<BookText size={16} />}
-          label="Guidelines"
-          active={guidelines}
-        />
+        <GuidelinesLink active={guidelines} />
         <NavLink
           href="/settings"
           icon={<SettingsIcon size={16} />}
