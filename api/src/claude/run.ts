@@ -72,12 +72,22 @@ export const isRunning = (itemId: string) => running.has(itemId);
 export const runningCount = () => running.size;
 export const cancel = (itemId: string) => running.get(itemId)?.abort();
 
-export const claudeConfigured = () =>
-  Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY);
-
 const CLAUDE_HOME = path.join(DATA_DIR, "claude-home");
 // Corepack's pnpm shims: the image has corepack but no pnpm, and they pick the version the repository pins
 const CLAUDE_BIN = path.join(CLAUDE_HOME, "bin");
+
+// A `claude auth login` in CLAUDE_HOME: unlike a setup token, it can reach claude.ai connectors
+const loggedIn = () =>
+  existsSync(path.join(CLAUDE_HOME, ".claude", ".credentials.json"));
+
+export const claudeConfigured = () =>
+  loggedIn() ||
+  Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY);
+
+// Runs skip permission prompts and read other people's comments, so they only get the connectors named here, or all with *
+const CONNECTORS = (process.env.CLAUDE_CONNECTORS ?? "")
+  .split(",")
+  .map((name) => name.trim());
 
 /**
  * Claude gets a minimal environment: no database URL, no GitHub or Linear
@@ -92,8 +102,8 @@ const claudeEnv = () => {
   for (const key of [
     "LANG",
     "TERM",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_API_KEY",
+    // Either would take precedence over the login and turn the claude.ai connectors off
+    ...(loggedIn() ? [] : ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]),
     "COREPACK_ENABLE_DOWNLOAD_PROMPT",
     "IS_SANDBOX",
   ]) {
@@ -174,6 +184,34 @@ const sessionOptions = async (item: ItemWithRepo, checkout: string | null) =>
     allowDangerouslySkipPermissions: true,
     // The repository's CLAUDE.md and .claude/settings.json, but not this machine's user settings
     settingSources: ["project"],
+    hooks: {
+      PreToolUse: [
+        {
+          hooks: [
+            async (input) => {
+              const server =
+                input.hook_event_name === "PreToolUse"
+                  ? input.mcp_server
+                  : undefined;
+              if (
+                server?.source !== "claudeai" ||
+                CONNECTORS.some(
+                  (name) => name === "*" || `claude.ai ${name}` === server.name,
+                )
+              )
+                return {};
+              return {
+                hookSpecificOutput: {
+                  hookEventName: "PreToolUse",
+                  permissionDecision: "deny",
+                  permissionDecisionReason: `${server.name} is not in Majordome's CLAUDE_CONNECTORS`,
+                },
+              };
+            },
+          ],
+        },
+      ],
+    },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
@@ -288,7 +326,7 @@ export const runClaude = async (
     if (!token) throw new Error("GitHub is not connected");
     if (!claudeConfigured())
       throw new Error(
-        "Set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY for the api container",
+        "Log Claude Code in, or set CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY for the api container",
       );
     const login = (await getSetting(SETTINGS.githubLogin)) ?? "me";
 

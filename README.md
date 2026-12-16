@@ -40,6 +40,18 @@ Open http://localhost:5180 → Settings:
 
 Both ports listen on 127.0.0.1 only; there's no login.
 
+### claude.ai connectors
+
+A `claude setup-token` token only grants inference, so runs can't use your claude.ai connectors (Snowflake, Notion, ...) with it. To give them some, sign Majordome's Claude Code in once, then name the connectors runs may use in `.env`:
+
+```sh
+docker compose exec api sh -c 'HOME="$DATA_DIR/claude-home" node_modules/@anthropic-ai/claude-agent-sdk/../claude-agent-sdk-linux-x64/claude auth login'
+echo CLAUDE_CONNECTORS=Snowflake >> .env
+docker compose up -d api
+```
+
+The login takes over from `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`. Runs skip permission prompts and read other people's comments, so every other connector of the account is refused to them. `CLAUDE_CONNECTORS=*` gives them all.
+
 ### MCP server
 
 The api serves an MCP server at http://localhost:3100/mcp, to add, list, inspect, re-run, dismiss and stop tracking items from Claude Code, and to edit the replies and inline review comments a proposal would post. Approving (commit, push, post) stays in the web app.

@@ -46,7 +46,7 @@ type LinearConnection {
 type Connections {
   github: GithubConnection
   linear: LinearConnection
-  "Whether Claude Code has credentials (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY)"
+  "Whether Claude Code has credentials (a `claude auth login`, CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY)"
   claude: Boolean!
 }
 
