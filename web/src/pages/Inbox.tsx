@@ -84,7 +84,6 @@ const AddItem = () => {
   );
 };
 
-// REVIEW_REQUIRED is shown as the "Waiting for approval" status instead
 const Setup = () => {
   const [, , connections] = useConnectionsQuery([
     { github: ["login"] },

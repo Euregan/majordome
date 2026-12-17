@@ -55,6 +55,8 @@ export type DisplayStatus = keyof typeof STATUS_LABELS;
 /**
  * The workflow status, except your idle PRs whose CI is still running, and those GitHub says
  * still need an approving review. Reviewers tend to wait for CI, so running CI comes first.
+ * An idle PR with changes requested has nothing left for Claude to do: it's waiting on the
+ * reviewer to approve the new commits.
  */
 export const displayStatus = (item: {
   kind: keyof typeof KIND_LABELS;
@@ -70,7 +72,11 @@ export const displayStatus = (item: {
   )
     return item.status;
   if (item.ciRunning) return "CI_RUNNING";
-  if (item.reviewDecision === "REVIEW_REQUIRED") return "WAITING_APPROVAL";
+  if (
+    item.reviewDecision === "REVIEW_REQUIRED" ||
+    item.reviewDecision === "CHANGES_REQUESTED"
+  )
+    return "WAITING_APPROVAL";
   return item.status;
 };
 
