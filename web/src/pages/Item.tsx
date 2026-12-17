@@ -811,7 +811,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
 
       <section className={ui.card}>
         <div className={ui.spread}>
-          <div className={ui.grow}>
+          <div className={`${ui.grow} ${css.heading}`}>
             <div className={ui.row}>
               <KindBadge kind={displayKind(item)} />
               <h1 style={{ fontSize: 20 }}>{item.title}</h1>
@@ -846,9 +846,18 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
           </div>
           <Status item={item} />
         </div>
-        {ready && draft && (
-          <ChangeSize kind={item.kind} diffStat={item.diffStat} draft={draft} />
-        )}
+        <div className={css.facts}>
+          {ready && draft && (
+            <ChangeSize
+              kind={item.kind}
+              diffStat={item.diffStat}
+              draft={draft}
+            />
+          )}
+          {item.reasons.length > 0 && (
+            <div className={ui.subtle}>{item.reasons.join(" · ")}</div>
+          )}
+        </div>
         {item.outdated && (
           <div className={ui.notice}>
             <div className={ui.spread}>
@@ -873,9 +882,6 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
               </button>
             </div>
           </div>
-        )}
-        {item.reasons.length > 0 && (
-          <div className={ui.subtle}>{item.reasons.join(" · ")}</div>
         )}
         {item.error && <p className={ui.error}>{item.error}</p>}
         {runError && <p className={ui.error}>{runError.message}</p>}
@@ -1003,110 +1009,115 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
           {item.kind === "AUTHORED_PR" && (
             <div className={css.section}>
               <h3 style={{ fontSize: 15 }}>Comments and replies</h3>
-              {item.threads.length === 0 &&
-                item.newComments.length === 0 &&
-                otherReplies.length === 0 && (
-                  <p className={ui.subtle}>No replies.</p>
-                )}
-              <CommentsOverview
-                threads={item.threads}
-                newComments={item.newComments}
-                replies={draft.replies}
-                conversationReplies={otherReplies.map(
-                  (index) => draft.replies[index],
-                )}
-              />
-              {item.threads.map((thread) => {
-                const index = draft.replies.findIndex(
-                  (r) => r.threadId === thread.id,
-                );
-                const header = (
-                  <>
-                    <ReplyTag
-                      reply={index === -1 ? undefined : draft.replies[index]}
-                    />{" "}
-                    <span className={ui.mono}>
-                      {thread.path}
-                      {thread.line ? `:${thread.line}` : ""}
-                      {thread.isResolved ? " (resolved)" : ""}
-                    </span>
-                  </>
-                );
-                const headerClass = `${css.threadHeader} ${ui.subtle}`;
-                return (
-                  <div
-                    key={thread.id}
-                    id={thread.id}
-                    className={css.threadSlot}
-                  >
-                    <div className={css.thread}>
-                      {thread.diffHunk ? (
-                        <details>
-                          <summary className={headerClass}>{header}</summary>
-                          <div className={css.code}>
-                            <Suspense
-                              fallback={
-                                <p className={ui.subtle}>Loading code…</p>
-                              }
-                            >
-                              <Hunk path={thread.path} hunk={thread.diffHunk} />
-                            </Suspense>
-                          </div>
-                        </details>
-                      ) : (
-                        <div className={headerClass}>{header}</div>
-                      )}
-                      <PullComments comments={thread.comments} />
-                      <div className={css.reply}>
-                        {index === -1 ? (
-                          <span className={ui.subtle}>No reply</span>
-                        ) : (
-                          <>
-                            <span className={ui.subtle}>Your reply</span>
-                            {replyEditor(draft.replies, index)}
-                          </>
-                        )}
-                      </div>
-                      <Discussion
-                        turns={thread.discussion}
-                        disabled={!canEdit || saving || discarding}
-                        after={rulesAfter}
-                        onSend={async (message) => {
-                          // Claude reads the reply as saved, and its changes replace the draft
-                          if (dirty) await save();
-                          await discuss({ id, threadId: thread.id, message });
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-              {(item.newComments.length > 0 || otherReplies.length > 0) && (
-                <div id="conversation" className={css.thread}>
-                  <div className={`${css.threadHeader} ${ui.subtle}`}>
-                    PR conversation
-                  </div>
-                  {item.newComments.length > 0 && (
-                    <PullComments comments={item.newComments} />
+              <div className={css.entries}>
+                {item.threads.length === 0 &&
+                  item.newComments.length === 0 &&
+                  otherReplies.length === 0 && (
+                    <p className={ui.subtle}>No replies.</p>
                   )}
-                  {otherReplies.map((index) => (
-                    <div key={index} className={css.reply}>
-                      <span className={ui.row}>
-                        <ReplyTag reply={draft.replies[index]} />
-                        <span className={ui.subtle}>
-                          Your reply to “{draft.replies[index].context}”
-                        </span>
+                <CommentsOverview
+                  threads={item.threads}
+                  newComments={item.newComments}
+                  replies={draft.replies}
+                  conversationReplies={otherReplies.map(
+                    (index) => draft.replies[index],
+                  )}
+                />
+                {item.threads.map((thread) => {
+                  const index = draft.replies.findIndex(
+                    (r) => r.threadId === thread.id,
+                  );
+                  const header = (
+                    <>
+                      <ReplyTag
+                        reply={index === -1 ? undefined : draft.replies[index]}
+                      />{" "}
+                      <span className={ui.mono}>
+                        {thread.path}
+                        {thread.line ? `:${thread.line}` : ""}
+                        {thread.isResolved ? " (resolved)" : ""}
                       </span>
-                      {replyEditor(draft.replies, index)}
+                    </>
+                  );
+                  const headerClass = `${css.threadHeader} ${ui.subtle}`;
+                  return (
+                    <div
+                      key={thread.id}
+                      id={thread.id}
+                      className={css.threadSlot}
+                    >
+                      <div className={css.thread}>
+                        {thread.diffHunk ? (
+                          <details>
+                            <summary className={headerClass}>{header}</summary>
+                            <div className={css.code}>
+                              <Suspense
+                                fallback={
+                                  <p className={ui.subtle}>Loading code…</p>
+                                }
+                              >
+                                <Hunk
+                                  path={thread.path}
+                                  hunk={thread.diffHunk}
+                                />
+                              </Suspense>
+                            </div>
+                          </details>
+                        ) : (
+                          <div className={headerClass}>{header}</div>
+                        )}
+                        <PullComments comments={thread.comments} />
+                        <div className={css.reply}>
+                          {index === -1 ? (
+                            <span className={ui.subtle}>No reply</span>
+                          ) : (
+                            <>
+                              <span className={ui.subtle}>Your reply</span>
+                              {replyEditor(draft.replies, index)}
+                            </>
+                          )}
+                        </div>
+                        <Discussion
+                          turns={thread.discussion}
+                          disabled={!canEdit || saving || discarding}
+                          after={rulesAfter}
+                          onSend={async (message) => {
+                            // Claude reads the reply as saved, and its changes replace the draft
+                            if (dirty) await save();
+                            await discuss({ id, threadId: thread.id, message });
+                          }}
+                        />
+                      </div>
                     </div>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+                {(item.newComments.length > 0 || otherReplies.length > 0) && (
+                  <div id="conversation" className={css.thread}>
+                    <div className={`${css.threadHeader} ${ui.subtle}`}>
+                      PR conversation
+                    </div>
+                    {item.newComments.length > 0 && (
+                      <PullComments comments={item.newComments} />
+                    )}
+                    {otherReplies.map((index) => (
+                      <div key={index} className={css.reply}>
+                        <span className={ui.row}>
+                          <ReplyTag reply={draft.replies[index]} />
+                          <span className={ui.subtle}>
+                            Your reply to “{draft.replies[index].context}”
+                          </span>
+                        </span>
+                        {replyEditor(draft.replies, index)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
           {item.kind === "REVIEW_REQUEST" && (
-            <div className={ui.stack}>
+            <>
               <label className={ui.field}>
                 Verdict
                 <select
@@ -1130,113 +1141,123 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                   onChange={(e) => edit({ reviewBody: e.target.value })}
                 />
               </label>
-              <h3 style={{ fontSize: 15 }}>
-                Inline comments ({posted(draft.reviewComments).length})
-              </h3>
-              {draft.reviewComments.map((comment) => {
-                const change = (to: Partial<typeof comment>) =>
-                  edit({
-                    reviewComments: draft.reviewComments.map((c) =>
-                      c.id === comment.id ? { ...c, ...to } : c,
-                    ),
-                  });
-                const open = openComments[comment.id] ?? !comment.removed;
-                const setOpen = (to: boolean) =>
-                  setOpenComments({ ...openComments, [comment.id]: to });
-                return (
-                  <div key={comment.id} className={`${ui.stack} ${ui.quote}`}>
-                    <div className={ui.spread}>
-                      <button
-                        className={css.commentToggle}
-                        aria-expanded={open}
-                        onClick={() => setOpen(!open)}
+              <div className={css.section}>
+                <h3 style={{ fontSize: 15 }}>
+                  Inline comments ({posted(draft.reviewComments).length})
+                </h3>
+                <div className={css.entries}>
+                  {draft.reviewComments.map((comment) => {
+                    const change = (to: Partial<typeof comment>) =>
+                      edit({
+                        reviewComments: draft.reviewComments.map((c) =>
+                          c.id === comment.id ? { ...c, ...to } : c,
+                        ),
+                      });
+                    const open = openComments[comment.id] ?? !comment.removed;
+                    const setOpen = (to: boolean) =>
+                      setOpenComments({ ...openComments, [comment.id]: to });
+                    return (
+                      <div
+                        key={comment.id}
+                        className={`${ui.stack} ${ui.quote}`}
                       >
-                        <ChevronRight
-                          size={14}
-                          className={open ? css.chevronOpen : css.chevron}
-                        />
-                        <span className={`${ui.mono} ${ui.subtle}`}>
-                          {comment.path}:{comment.line}
-                        </span>
-                        {comment.removed && (
-                          <span className={ui.badge}>Removed</span>
-                        )}
-                        {comment.mine && (
-                          <span className={ui.badge}>Yours</span>
-                        )}
-                        {!open && (
-                          <span className={`${ui.subtle} ${css.ellipsis}`}>
-                            {comment.body.trim().split("\n")[0]}
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        disabled={!canEdit}
-                        onClick={() => {
-                          if (comment.mine) return removeOwnComment(comment.id);
-                          change({ removed: !comment.removed });
-                          // Stays open as it is removed, for the reason to be asked right there
-                          setOpen(true);
-                        }}
-                      >
-                        {comment.removed ? "Restore" : "Remove"}
-                      </button>
-                    </div>
-                    {open && (
-                      <>
-                        {comment.removed ? (
-                          <p className={`${ui.prose} ${ui.subtle}`}>
-                            {comment.body}
-                          </p>
-                        ) : (
-                          <textarea
-                            className={ui.textarea}
-                            value={comment.body}
+                        <div className={ui.spread}>
+                          <button
+                            className={css.commentToggle}
+                            aria-expanded={open}
+                            onClick={() => setOpen(!open)}
+                          >
+                            <ChevronRight
+                              size={14}
+                              className={open ? css.chevronOpen : css.chevron}
+                            />
+                            <span className={`${ui.mono} ${ui.subtle}`}>
+                              {comment.path}:{comment.line}
+                            </span>
+                            {comment.removed && (
+                              <span className={ui.badge}>Removed</span>
+                            )}
+                            {comment.mine && (
+                              <span className={ui.badge}>Yours</span>
+                            )}
+                            {!open && (
+                              <span className={`${ui.subtle} ${css.ellipsis}`}>
+                                {comment.body.trim().split("\n")[0]}
+                              </span>
+                            )}
+                          </button>
+                          <button
                             disabled={!canEdit}
-                            onChange={(e) => change({ body: e.target.value })}
-                          />
-                        )}
-                        {ruleChips(comment.guidelineIds)}
-                        {!comment.mine && (
-                          <Discussion
-                            // Removing a comment asks why right away, where a kept one waits to be asked about
-                            key={String(comment.removed)}
-                            turns={commentTurns(comment.id)}
-                            startOpen={comment.removed}
-                            placeholder={
-                              comment.removed
-                                ? "Why? If it's how you want reviews done, Claude proposes a rule"
-                                : "Ask Claude why, or tell it what to change in the review"
-                            }
-                            disabled={!canEdit || saving}
-                            after={rulesAfter}
-                            onSend={async (message) => {
-                              // Claude reads the review as saved
-                              if (dirty) await save();
-                              await (comment.removed
-                                ? explainRemoval({
-                                    id,
-                                    commentId: comment.id,
-                                    why: message,
-                                  })
-                                : discussComment({
-                                    id,
-                                    commentId: comment.id,
-                                    message,
-                                  }));
+                            onClick={() => {
+                              if (comment.mine)
+                                return removeOwnComment(comment.id);
+                              change({ removed: !comment.removed });
+                              // Stays open as it is removed, for the reason to be asked right there
+                              setOpen(true);
                             }}
-                          />
+                          >
+                            {comment.removed ? "Restore" : "Remove"}
+                          </button>
+                        </div>
+                        {open && (
+                          <>
+                            {comment.removed ? (
+                              <p className={`${ui.prose} ${ui.subtle}`}>
+                                {comment.body}
+                              </p>
+                            ) : (
+                              <textarea
+                                className={ui.textarea}
+                                value={comment.body}
+                                disabled={!canEdit}
+                                onChange={(e) =>
+                                  change({ body: e.target.value })
+                                }
+                              />
+                            )}
+                            {ruleChips(comment.guidelineIds)}
+                            {!comment.mine && (
+                              <Discussion
+                                // Removing a comment asks why right away, where a kept one waits to be asked about
+                                key={String(comment.removed)}
+                                turns={commentTurns(comment.id)}
+                                startOpen={comment.removed}
+                                placeholder={
+                                  comment.removed
+                                    ? "Why? If it's how you want reviews done, Claude proposes a rule"
+                                    : "Ask Claude why, or tell it what to change in the review"
+                                }
+                                disabled={!canEdit || saving}
+                                after={rulesAfter}
+                                onSend={async (message) => {
+                                  // Claude reads the review as saved
+                                  if (dirty) await save();
+                                  await (comment.removed
+                                    ? explainRemoval({
+                                        id,
+                                        commentId: comment.id,
+                                        why: message,
+                                      })
+                                    : discussComment({
+                                        id,
+                                        commentId: comment.id,
+                                        message,
+                                      }));
+                                }}
+                              />
+                            )}
+                          </>
                         )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
           )}
 
           {ready && (
-            <div className={ui.stack}>
+            <div className={css.section}>
               <h3 style={{ fontSize: 15 }}>Ask Claude to revise</h3>
               <p className={ui.subtle}>
                 When what you ask is how you want this done every time, Claude

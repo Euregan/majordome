@@ -8,6 +8,22 @@ export const back = style({
   "@media": { "screen and (min-width: 961px)": { display: "none" } },
 });
 
+export const heading = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: theme.spacing.tiny,
+});
+
+// Hidden when none of its lines has anything to say, so it leaves no gap in the card
+export const facts = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: theme.spacing.tiny,
+  selectors: {
+    "&:not(:has(> :not(:empty)))": { display: "none" },
+  },
+});
+
 export const changeSize = style({
   display: "flex",
   flexWrap: "wrap",
@@ -98,6 +114,8 @@ export const commentToggle = style({
   gap: theme.spacing.small,
   flex: 1,
   minWidth: 0,
+  // Reaches into the quote padding, so the chevron lines up with the comment below it
+  marginLeft: `calc(${theme.spacing.small} * -1)`,
   padding: `6px ${theme.spacing.small}`,
   border: "none",
   background: "none",
@@ -122,11 +140,20 @@ export const chevron = style({
 
 export const chevronOpen = style([chevron, { transform: "rotate(90deg)" }]);
 
+// Further from what comes before than from its own content, so its heading reads as part of it
 export const section = style({
   display: "flex",
   flexDirection: "column",
-  gap: theme.spacing.medium,
+  gap: theme.spacing.small,
   marginTop: theme.spacing.small,
+});
+
+// Threads and comments are tall: wider apart than the lines inside each
+export const entries = style({
+  display: "flex",
+  flexDirection: "column",
+  gap: theme.spacing.medium,
+  selectors: { "&:empty": { display: "none" } },
 });
 
 export const overview = style({

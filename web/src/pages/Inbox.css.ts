@@ -10,7 +10,7 @@ import { theme } from "../theme.css";
 const pointer = "(hover: hover) and (pointer: fine)";
 // Too narrow for the list beside the item: one pane at a time
 const onePane = "screen and (max-width: 960px)";
-const titleHeight = "22px";
+const titleHeight = "20px";
 
 const listContainer = createContainer();
 export const detailContainer = createContainer();
@@ -85,11 +85,12 @@ export const addInput = style({ flex: 1, minWidth: 0 });
 
 export const repositoryInput = style({ flex: "0 1 45%", minWidth: 0 });
 
+// Further from the section above than from its own rows, so each heading reads as part of its list
 export const section = style({
   display: "flex",
   flexDirection: "column",
-  gap: theme.spacing.small,
-  marginTop: theme.spacing.small,
+  gap: theme.spacing.tiny,
+  marginTop: theme.spacing.medium,
 });
 
 // Stays at the top while its rows scroll under it
@@ -101,7 +102,7 @@ export const sectionHeader = style({
   alignItems: "baseline",
   gap: theme.spacing.small,
   margin: `0 calc(${theme.spacing.medium} * -1)`,
-  padding: `${theme.spacing.small} ${theme.spacing.medium}`,
+  padding: `${theme.spacing.small} ${theme.spacing.medium} ${theme.spacing.tiny}`,
   background: theme.color.background.card,
   fontSize: 13,
   fontWeight: 600,
@@ -209,7 +210,12 @@ globalStyle(`${title}:focus-visible::after`, {
   outline: `2px solid ${theme.color.foreground.active}`,
 });
 
-export const newActivity = style({ marginLeft: theme.spacing.small });
+// No taller than the title line it sits in, so a title with it keeps the same line spacing
+export const newActivity = style({
+  marginLeft: theme.spacing.small,
+  lineHeight: "16px",
+  verticalAlign: "top",
+});
 
 export const meta = style({
   fontSize: 12,

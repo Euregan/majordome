@@ -39,7 +39,9 @@ export const spread = style([
 
 export const grow = style({ flex: 1, minWidth: 0 });
 
+// Text classes carry no margin, also on a paragraph: the layout around them sets the spacing
 export const subtle = style({
+  margin: 0,
   color: theme.color.foreground.subtle,
   fontSize: 14,
 });
@@ -50,7 +52,10 @@ export const notice = style({
   padding: theme.spacing.medium,
 });
 
-export const error = style({ color: theme.color.foreground.negative });
+export const error = style({
+  margin: 0,
+  color: theme.color.foreground.negative,
+});
 
 export const quote = style({
   borderLeft: `3px solid ${theme.color.background.track}`,
