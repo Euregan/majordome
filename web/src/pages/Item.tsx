@@ -61,6 +61,12 @@ const Hunk = lazy(() =>
 
 type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
 
+const SUBMIT_REVIEW_LABELS = {
+  COMMENT: "Comment",
+  APPROVE: "Approve",
+  REQUEST_CHANGES: "Request changes",
+} satisfies Record<ReviewEvent, string>;
+
 type Draft = {
   summary: string;
   commitMessage: string;
@@ -1370,7 +1376,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                 {approving
                   ? "Applying…"
                   : item.kind === "REVIEW_REQUEST"
-                    ? "Submit review"
+                    ? SUBMIT_REVIEW_LABELS[draft?.reviewEvent ?? "COMMENT"]
                     : item.kind === "TRIAGE_ISSUE"
                       ? "Commit & open PR"
                       : "Commit, push & reply"}
