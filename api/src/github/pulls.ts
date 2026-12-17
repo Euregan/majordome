@@ -64,6 +64,13 @@ export type PullSnapshot = {
   checks: Array<Check>;
 };
 
+const CHECK_COUNTS = `checkRunCountsByState { state count } statusContextCountsByState { state count }`;
+
+type CheckCounts = {
+  checkRunCountsByState: Array<{ state: string; count: number }>;
+  statusContextCountsByState: Array<{ state: string; count: number }>;
+};
+
 const PULL_FIELDS = `
   number title url body isDraft state headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt
   author { login __typename }
@@ -77,7 +84,7 @@ const PULL_FIELDS = `
   comments(last: 50) { nodes { id author { login __typename } body createdAt url } }
   reviews(last: 30) { nodes { id author { login __typename } body submittedAt url state commit { oid } } }
   commits(last: 1) {
-    nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+    nodes { commit { statusCheckRollup { contexts(first: 100) { ${CHECK_COUNTS} nodes {
       __typename
       ... on CheckRun { name conclusion status detailsUrl databaseId checkSuite { app { slug } } }
       ... on StatusContext { context state targetUrl }
@@ -143,8 +150,7 @@ type RawPull = {
     nodes: Array<{
       commit: {
         statusCheckRollup: {
-          state: string;
-          contexts: {
+          contexts: CheckCounts & {
             nodes: Array<
               | {
                   __typename: "CheckRun";
@@ -248,7 +254,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
 const SUMMARY_FIELDS = `
   number updatedAt headRefOid mergeable mergeStateStatus reviewDecision isDraft state
   repository { owner { login } name }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) { ${CHECK_COUNTS} } } } } }
 `;
 
 type RawSummary = {
@@ -262,7 +268,9 @@ type RawSummary = {
   state: string;
   repository: { owner: { login: string }; name: string };
   commits: {
-    nodes: Array<{ commit: { statusCheckRollup: { state: string } | null } }>;
+    nodes: Array<{
+      commit: { statusCheckRollup: { contexts: CheckCounts } | null };
+    }>;
   };
 };
 
@@ -280,22 +288,30 @@ export type PullSummary = {
 // Bumped when PullSnapshot gains fields, so stored snapshots are fetched again
 const SNAPSHOT_SHAPE = 3;
 
-// updatedAt covers pushes, comments and reviews, but not CI finishing
-const versionOf = (
+/**
+ * updatedAt covers pushes, comments and reviews, but not CI finishing. The checks count
+ * by state rather than by the rollup's overall state, which stays FAILURE once one check
+ * failed and so misses the others finishing.
+ */
+export const versionOf = (
   pull: Omit<
     RawSummary,
     "number" | "repository" | "mergeable" | "mergeStateStatus"
   >,
-) =>
-  hash({
+) => {
+  const counts = pull.commits.nodes[0]?.commit.statusCheckRollup?.contexts;
+  return hash({
     shape: SNAPSHOT_SHAPE,
     updatedAt: pull.updatedAt,
     head: pull.headRefOid,
     reviewDecision: pull.reviewDecision,
     isDraft: pull.isDraft,
     state: pull.state,
-    checks: pull.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+    checks: counts
+      ? [counts.checkRunCountsByState, counts.statusContextCountsByState]
+      : null,
   });
+};
 
 const toSummary = (pull: RawSummary): PullSummary => ({
   owner: pull.repository.owner.login,

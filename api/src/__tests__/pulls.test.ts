@@ -5,6 +5,7 @@ import {
   canMerge,
   lastReview,
   type PullSnapshot,
+  versionOf,
 } from "../github/pulls";
 
 const comment = (
@@ -186,5 +187,41 @@ describe("canMerge", () => {
     expect(canMerge(unstable, ["pii-check", "checklist"])).toBe(true);
     expect(canMerge(unstable, ["pii-check"])).toBe(false);
     expect(canMerge(unstable, [])).toBe(false);
+  });
+});
+
+describe("versionOf", () => {
+  const summary = (counts: Record<string, number>) => ({
+    updatedAt: "2026-11-30T10:00:00Z",
+    headRefOid: "abc",
+    reviewDecision: null,
+    isDraft: false,
+    state: "OPEN",
+    commits: {
+      nodes: [
+        {
+          commit: {
+            statusCheckRollup: {
+              contexts: {
+                checkRunCountsByState: Object.entries(counts).map(
+                  ([state, count]) => ({ state, count }),
+                ),
+                statusContextCountsByState: [],
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+
+  it("moves when a check finishes after another one failed", () => {
+    const running = summary({ FAILURE: 1, IN_PROGRESS: 2, SUCCESS: 5 });
+    expect(versionOf(running)).toBe(
+      versionOf(summary({ FAILURE: 1, IN_PROGRESS: 2, SUCCESS: 5 })),
+    );
+    expect(versionOf(running)).not.toBe(
+      versionOf(summary({ FAILURE: 1, IN_PROGRESS: 0, SUCCESS: 7 })),
+    );
   });
 });
