@@ -200,7 +200,7 @@ type FileDiff {
   patch: String!
 }
 
-"The size of an item's uncommitted changes"
+"The size of a diff"
 type DiffStat {
   files: Int!
   additions: Int!
@@ -274,6 +274,8 @@ type WorkItem {
   guidelineProposals: [GuidelineProposal!]!
   "What the pull request itself changes, against its base branch (empty for triage issues)"
   pullDiff: [FileDiff!]!
+  "The size of `pullDiff`, as GitHub counts it. Null for triage issues, and until the PR is fetched again after an upgrade"
+  pullStat: DiffStat
   worktreePath: String
   "The user's own clone of the repository, where Claude's sessions can be resumed"
   checkoutPath: String

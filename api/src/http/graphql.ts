@@ -314,6 +314,11 @@ const { listener, subscriptionServer } = server()({
     diff: (item) => worktreeDiff(item.id),
     diffStat: (item) =>
       item.status === "READY" ? worktreeDiffStat(item.id) : undefined,
+    pullStat: (item) => {
+      if (item.kind === "TRIAGE_ISSUE") return undefined;
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return snapshot.size;
+    },
     pullDiff: async (item) => {
       if (item.kind === "TRIAGE_ISSUE") return [];
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };

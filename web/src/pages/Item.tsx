@@ -485,6 +485,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       { newComments: ["author", "body", "url", "createdAt"] },
       { diff: ["path", "status", "patch"] },
       { diffStat: ["files", "additions", "deletions"] },
+      { pullStat: ["files", "additions", "deletions"] },
       {
         changeDiscussions: [
           "path",
@@ -855,6 +856,16 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                   title={item.branch}
                 >
                   {item.branch}
+                </span>
+              </span>
+            )}
+            {item.pullStat && (
+              <span title={plural(item.pullStat.files, "file", "files")}>
+                <span className={css.additions}>
+                  +{item.pullStat.additions}
+                </span>
+                <span className={css.deletions}>
+                  −{item.pullStat.deletions}
                 </span>
               </span>
             )}

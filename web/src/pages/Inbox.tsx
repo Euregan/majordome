@@ -256,6 +256,7 @@ const useInboxItems = (all: boolean) =>
         ],
       },
       { diffStat: ["files", "additions", "deletions"] },
+      { pullStat: ["files", "additions", "deletions"] },
     ],
     { all },
   );
@@ -336,6 +337,15 @@ const Row = ({
         {item.kind === "TRIAGE_ISSUE"
           ? ` · ${item.identifier}, no PR yet`
           : ` #${item.number}`}
+        {item.pullStat && (
+          <span title={plural(item.pullStat.files, "file", "files")}>
+            {" · "}
+            <span className={style.additions}>
+              +{item.pullStat.additions}
+            </span>{" "}
+            <span className={style.deletions}>−{item.pullStat.deletions}</span>
+          </span>
+        )}
         {item.kind === "AUTHORED_PR" && (
           <>
             {item.reviewDecision === "CHANGES_REQUESTED" &&

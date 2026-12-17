@@ -54,6 +54,8 @@ export type PullSnapshot = {
   reviewDecision?: string | null;
   // ISO date of the last change GitHub records on the PR (push, comment, review, label...)
   updatedAt: string;
+  // The PR against its base branch, as GitHub counts it. Missing from snapshots stored before it was recorded
+  size?: { files: number; additions: number; deletions: number };
   // The PullSummary version this snapshot was fetched at: a different one means refetch
   version: string;
   threads: Array<Thread>;
@@ -72,7 +74,7 @@ type CheckCounts = {
 };
 
 const PULL_FIELDS = `
-  number title url body isDraft state headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt
+  number title url body isDraft state headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt additions deletions changedFiles
   author { login __typename }
   repository { owner { login } name }
   reviewThreads(first: 100) {
@@ -122,6 +124,9 @@ type RawPull = {
   mergeStateStatus: string;
   reviewDecision: string | null;
   updatedAt: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
   author: Author;
   repository: { owner: { login: string }; name: string };
   reviewThreads: {
@@ -200,6 +205,11 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
   mergeStateStatus: pull.mergeStateStatus,
   reviewDecision: pull.reviewDecision,
   updatedAt: pull.updatedAt,
+  size: {
+    files: pull.changedFiles,
+    additions: pull.additions,
+    deletions: pull.deletions,
+  },
   version: versionOf(pull),
   threads: pull.reviewThreads.nodes.map((t) => ({
     id: t.id,
@@ -286,7 +296,7 @@ export type PullSummary = {
 };
 
 // Bumped when PullSnapshot gains fields, so stored snapshots are fetched again
-const SNAPSHOT_SHAPE = 3;
+const SNAPSHOT_SHAPE = 4;
 
 /**
  * updatedAt covers pushes, comments and reviews, but not CI finishing. The checks count
