@@ -1,5 +1,4 @@
 import {
-  Fragment,
   lazy,
   Suspense,
   useEffect,
@@ -116,8 +115,8 @@ const ChangeSize = ({
     <div className={css.changeSize}>
       {diffStat && diffStat.files > 0 && (
         <span>
-          <span className={css.additions}>+{diffStat.additions}</span>{" "}
-          <span className={css.deletions}>−{diffStat.deletions}</span>{" "}
+          <span className={css.additions}>+{diffStat.additions}</span>
+          <span className={css.deletions}>−{diffStat.deletions}</span>
           <span className={ui.subtle}>
             in {plural(diffStat.files, "file", "files")}
           </span>
@@ -813,53 +812,62 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       </Link>
 
       <section className={ui.card}>
-        <div className={ui.spread}>
-          <div className={`${ui.grow} ${css.heading}`}>
-            <div className={ui.row}>
-              <KindBadge kind={displayKind(item)} />
-              <h1 style={{ fontSize: 20 }}>{item.title}</h1>
-            </div>
-            <div className={ui.subtle}>
-              <a href={item.url} target="_blank" rel="noreferrer">
-                {item.repository.owner}/{item.repository.name}
-                {item.number ? ` #${item.number}` : ""}
-                {item.identifier ? ` ${item.identifier}` : ""}{" "}
-                <ExternalLink size={12} />
-              </a>
-              {item.author && (
-                <>
-                  {" "}
-                  · <Avatar login={item.author} size={16} /> @{item.author}
-                </>
-              )}
-              {item.branch && (
-                <>
-                  {" "}
-                  · <span className={ui.mono}>{item.branch}</span>
-                </>
-              )}
-              {item.approvedBy.length > 0 && (
-                <>
-                  {" "}
-                  · approved by{" "}
-                  {item.approvedBy.map((login, index) => (
-                    <Fragment key={login}>
-                      {index > 0 && ", "}
-                      <Avatar login={login} size={16} /> @{login}
-                    </Fragment>
-                  ))}
-                </>
-              )}
+        <div className={css.heading}>
+          <div className={ui.spread}>
+            <KindBadge kind={displayKind(item)} />
+            <span className={ui.row}>
+              <Status item={item} />
               {item.canMerge && (
-                <>
-                  {" "}
-                  · <strong>ready to merge</strong>
-                </>
+                <span
+                  className={ui.badge}
+                  style={{ color: theme.color.foreground.positive }}
+                >
+                  Ready to merge
+                </span>
               )}
-              {item.manual && <> · added by hand</>}
-            </div>
+            </span>
           </div>
-          <Status item={item} />
+          <h1 className={css.title}>{item.title}</h1>
+          <div className={`${ui.subtle} ${css.factLine}`}>
+            <a
+              href={item.url}
+              target="_blank"
+              rel="noreferrer"
+              className={css.source}
+              title={`${item.repository.owner}/${item.repository.name}`}
+            >
+              {item.repository.name}
+              {item.number ? ` #${item.number}` : ""}
+              {item.identifier ? ` ${item.identifier}` : ""}
+              <ExternalLink size={12} />
+            </a>
+            {item.author && (
+              <span>
+                <Avatar login={item.author} size={16} />
+                {item.author}
+              </span>
+            )}
+            {item.branch && (
+              <span>
+                <span
+                  className={`${ui.mono} ${css.branch}`}
+                  title={item.branch}
+                >
+                  {item.branch}
+                </span>
+              </span>
+            )}
+            {item.approvedBy.length > 0 && (
+              <span
+                className={css.approved}
+                title={`Approved by ${item.approvedBy.join(", ")}`}
+              >
+                <Check size={14} />
+                {item.approvedBy.join(", ")}
+              </span>
+            )}
+            {item.manual && <span>added by hand</span>}
+          </div>
         </div>
         <div className={css.facts}>
           {ready && draft && (

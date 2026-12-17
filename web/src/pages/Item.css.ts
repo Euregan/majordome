@@ -11,8 +11,58 @@ export const back = style({
 export const heading = style({
   display: "flex",
   flexDirection: "column",
-  gap: theme.spacing.tiny,
+  gap: theme.spacing.small,
 });
+
+export const title = style({ fontSize: 20, textWrap: "balance" });
+
+const factGap = `calc(${theme.spacing.small} + ${theme.spacing.tiny})`;
+
+// Each fact keeps its words together, so a line only breaks between facts. Every fact has a dot in
+// the gap before it, and the clip hides the dots left of a line's first fact: a wrapped line never
+// starts with one. The clip leaves room for a focus outline.
+export const factLine = style({
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  columnGap: factGap,
+  rowGap: 2,
+  clipPath: "inset(-3px)",
+});
+
+globalStyle(`${factLine} > *`, {
+  position: "relative",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: theme.spacing.tiny,
+  whiteSpace: "nowrap",
+  minWidth: 0,
+});
+
+globalStyle(`${factLine} > :empty`, { display: "none" });
+
+globalStyle(`${factLine} > *::before`, {
+  content: '"·"',
+  position: "absolute",
+  right: "100%",
+  width: factGap,
+  textAlign: "center",
+  color: theme.color.foreground.subtle,
+});
+
+export const source = style({
+  textDecoration: "none",
+  selectors: { "&:hover": { textDecoration: "underline" } },
+});
+
+// In ch, so in a monospace font the box ends on a character and the ellipsis sits flush
+export const branch = style({
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  maxWidth: "32ch",
+});
+
+export const approved = style({ color: theme.color.foreground.positive });
 
 // Hidden when none of its lines has anything to say, so it leaves no gap in the card
 export const facts = style({
@@ -24,13 +74,10 @@ export const facts = style({
   },
 });
 
-export const changeSize = style({
-  display: "flex",
-  flexWrap: "wrap",
-  gap: theme.spacing.small,
-  fontSize: 14,
-  selectors: { "&:empty": { display: "none" } },
-});
+export const changeSize = style([
+  factLine,
+  { fontSize: 14, selectors: { "&:empty": { display: "none" } } },
+]);
 
 export const additions = style({
   color: theme.color.foreground.positive,
