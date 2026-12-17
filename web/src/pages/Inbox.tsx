@@ -19,29 +19,22 @@ import { KindIcon } from "../components/Kind";
 import {
   DISPLAY_KIND_LABELS,
   displayKind,
-  displayStatus,
   plural,
   reviewSize,
   timeAgo,
   type DisplayKind,
-  type DisplayStatus,
 } from "../labels";
 import { useShortcuts } from "../shortcuts";
 import * as ui from "../ui.css";
 import { Item } from "./Item";
+import {
+  SECTIONS,
+  inSection,
+  useSectionJump,
+  type Section,
+} from "./inboxSections";
 import * as style from "./Inbox.css";
 import { useListMotion } from "./useListMotion";
-
-type Section = {
-  id:
-    "merge" | "review" | "progress" | "approval" | "ci" | "watching" | "closed";
-  title: string;
-  statuses: ReadonlyArray<DisplayStatus>;
-  mergeable?: boolean;
-  filterable?: boolean;
-  /** The status the title already says, left out of the rows' badges. Only for statuses whose badge never shows a review instead */
-  implied?: DisplayStatus;
-};
 
 // The repository only matters for an issue whose Linear team has none
 const looksLikeIssue = (input: string) =>
@@ -90,47 +83,6 @@ const AddItem = () => {
     </form>
   );
 };
-
-// A mergeable PR shows under "Ready to merge" unless Claude has something for you on it
-const SECTIONS: Array<Section> = [
-  {
-    id: "merge",
-    title: "Ready to merge",
-    statuses: ["WATCHING", "DISMISSED", "DONE"],
-    mergeable: true,
-  },
-  {
-    id: "review",
-    title: "Needs your review",
-    statuses: ["READY", "FAILED"],
-    filterable: true,
-    implied: "READY",
-  },
-  {
-    id: "progress",
-    title: "In progress",
-    statuses: ["QUEUED", "RUNNING", "APPLYING"],
-  },
-  {
-    id: "approval",
-    title: "Waiting for approval",
-    statuses: ["WAITING_APPROVAL"],
-    implied: "WAITING_APPROVAL",
-  },
-  {
-    id: "ci",
-    title: "CI running",
-    statuses: ["CI_RUNNING"],
-    implied: "CI_RUNNING",
-  },
-  {
-    id: "watching",
-    title: "Watching",
-    statuses: ["WATCHING", "DISMISSED", "DONE"],
-    mergeable: false,
-  },
-  { id: "closed", title: "Closed", statuses: ["CLOSED"] },
-];
 
 // REVIEW_REQUIRED is shown as the "Waiting for approval" status instead
 const Setup = () => {
@@ -472,12 +424,7 @@ export const Inbox = ({ selected }: { selected?: string }) => {
   useListMotion(list, items);
 
   const groups = SECTIONS.flatMap((section) => {
-    const all = (items ?? []).filter(
-      (item) =>
-        section.statuses.includes(displayStatus(item)) &&
-        (section.mergeable === undefined ||
-          item.canMerge === section.mergeable),
-    );
+    const all = (items ?? []).filter((item) => inSection(section, item));
     const shown = section.filterable
       ? all.filter((item) => matches(item, filters))
       : all;
@@ -504,6 +451,23 @@ export const Inbox = ({ selected }: { selected?: string }) => {
   useLayoutEffect(() => {
     detail.current?.scrollTo({ top: 0 });
   }, [selected]);
+
+  const { section: jump, jumpTo } = useSectionJump();
+  useEffect(() => {
+    if (!jump || !items) return;
+    // On one pane, the open item hides the list
+    if (!list.current?.checkVisibility()) {
+      navigate("/");
+      return;
+    }
+    list.current.querySelector(`[data-section="${jump}"]`)?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+    });
+    jumpTo(null);
+  }, [jump, jumpTo, items, selected, navigate]);
 
   // Moving with the keyboard replaces the history entry, so Back leaves the inbox instead of retracing every step
   const move = (step: 1 | -1) => {
@@ -570,7 +534,11 @@ export const Inbox = ({ selected }: { selected?: string }) => {
         )}
 
         {groups.map(({ section, all, shown }) => (
-          <section key={section.id} className={style.section}>
+          <section
+            key={section.id}
+            data-section={section.id}
+            className={style.section}
+          >
             <h2 className={style.sectionHeader}>
               {section.title}
               <span className={ui.count}>{all.length}</span>

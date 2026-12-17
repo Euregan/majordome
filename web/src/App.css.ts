@@ -35,12 +35,33 @@ export const column = style({
 
 export const brand = style({
   fontWeight: 700,
-  marginRight: "auto",
   display: "flex",
   alignItems: "center",
   gap: theme.spacing.small,
   color: "inherit",
   textDecoration: "none",
+});
+
+// Pushes the links to the right, even with nothing to sum up
+export const summary = style({
+  display: "flex",
+  flexWrap: "wrap",
+  gap: 2,
+  marginLeft: theme.spacing.small,
+  marginRight: "auto",
+});
+
+export const summaryButton = style({
+  display: "flex",
+  alignItems: "center",
+  gap: theme.spacing.tiny,
+  padding: `${theme.spacing.tiny} ${theme.spacing.small}`,
+  border: "none",
+  background: "none",
+  color: theme.color.foreground.subtle,
+  font: "inherit",
+  fontSize: 13,
+  fontVariantNumeric: "tabular-nums",
 });
 
 export const link = style({

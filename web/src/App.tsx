@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, Route, Switch, useRoute } from "wouter";
+import { Link, Route, Switch, useLocation, useRoute } from "wouter";
 import {
   BookText,
   ConciergeBell,
@@ -14,11 +14,16 @@ import {
   useColorModeSetting,
   type ColorMode,
 } from "./colorMode";
-import { useConnectionsQuery, useGuidelineProposalsSubscription } from "./api";
+import {
+  useConnectionsQuery,
+  useGuidelineProposalsSubscription,
+  useWorkItemsSubscription,
+} from "./api";
 import { Avatar } from "./components/Avatar";
 import { Inbox } from "./pages/Inbox";
 import { Guidelines } from "./pages/Guidelines";
 import { Settings } from "./pages/Settings";
+import { SECTIONS, inSection, useSectionJump } from "./pages/inboxSections";
 import * as style from "./App.css";
 
 const NavLink = ({
@@ -55,6 +60,44 @@ const GuidelinesLink = ({ active }: { active: boolean }) => {
       active={active}
       pending={proposals?.length}
     />
+  );
+};
+
+const InboxSummary = ({ onInbox }: { onInbox: boolean }) => {
+  const [, navigate] = useLocation();
+  const jumpTo = useSectionJump((s) => s.jumpTo);
+  const [, , items] = useWorkItemsSubscription([
+    "kind",
+    "status",
+    "reviewDecision",
+    "canMerge",
+    "ciRunning",
+  ]);
+  return (
+    <div className={style.summary}>
+      {SECTIONS.map((section) => {
+        const count = (items ?? []).filter((item) =>
+          inSection(section, item),
+        ).length;
+        return (
+          count > 0 && (
+            <button
+              key={section.id}
+              className={style.summaryButton}
+              title={`${section.title}: ${count}`}
+              aria-label={`${section.title}: ${count}`}
+              onClick={() => {
+                jumpTo(section.id);
+                if (!onInbox) navigate("/");
+              }}
+            >
+              <section.icon size={14} />
+              {count}
+            </button>
+          )
+        );
+      })}
+    </div>
   );
 };
 
@@ -106,6 +149,7 @@ const App = () => {
         <Link href="/" className={style.brand}>
           <ConciergeBell size={20} /> Majordome
         </Link>
+        <InboxSummary onInbox={home || item !== null} />
         <NavLink
           href="/"
           icon={<InboxIcon size={16} />}
