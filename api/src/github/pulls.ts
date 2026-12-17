@@ -505,9 +505,19 @@ export const lastReview = (pull: PullSnapshot, login: string) =>
     )
     .at(-1);
 
-/** The user's PR can be merged right now, as far as GitHub is concerned */
-export const canMerge = (pull: PullSnapshot) =>
-  !pull.isDraft && pull.mergeStateStatus === "CLEAN";
+const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+
+/**
+ * The user's PR can be merged right now: GitHub says UNSTABLE rather than CLEAN when a
+ * check that isn't required fails, which doesn't matter when the user ignores that check
+ */
+export const canMerge = (pull: PullSnapshot, ignoredChecks: Array<string>) =>
+  !pull.isDraft &&
+  (pull.mergeStateStatus === "CLEAN" ||
+    (pull.mergeStateStatus === "UNSTABLE" &&
+      pull.checks.every(
+        (c) => PASSED.has(c.state) || ignoredChecks.includes(c.name),
+      )));
 
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);

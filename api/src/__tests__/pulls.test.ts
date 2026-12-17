@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeAuthored,
   analyzeReview,
+  canMerge,
   lastReview,
   type PullSnapshot,
 } from "../github/pulls";
@@ -162,5 +163,28 @@ describe("lastReview", () => {
       commitId: "bbb",
     });
     expect(lastReview(pull(), "me")).toBeUndefined();
+  });
+});
+
+describe("canMerge", () => {
+  it("is a clean PR that isn't a draft", () => {
+    expect(canMerge(pull({ mergeStateStatus: "CLEAN" }), [])).toBe(true);
+    expect(
+      canMerge(pull({ mergeStateStatus: "CLEAN", isDraft: true }), []),
+    ).toBe(false);
+    expect(canMerge(pull({ mergeStateStatus: "BLOCKED" }), [])).toBe(false);
+  });
+
+  it("is an unstable PR whose only unfinished or failing checks are ignored", () => {
+    const checks = [
+      { name: "test", state: "SUCCESS", url: null, jobId: 1 },
+      { name: "deploy", state: "SKIPPED", url: null, jobId: 2 },
+      { name: "pii-check", state: "FAILURE", url: null, jobId: 3 },
+      { name: "checklist", state: "PENDING", url: null, jobId: 4 },
+    ];
+    const unstable = pull({ mergeStateStatus: "UNSTABLE", checks });
+    expect(canMerge(unstable, ["pii-check", "checklist"])).toBe(true);
+    expect(canMerge(unstable, ["pii-check"])).toBe(false);
+    expect(canMerge(unstable, [])).toBe(false);
   });
 });

@@ -187,7 +187,10 @@ const { listener, subscriptionServer } = server()({
     },
     canMerge: (item) => {
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
-      return item.kind === "AUTHORED_PR" && canMerge(snapshot);
+      return (
+        item.kind === "AUTHORED_PR" &&
+        canMerge(snapshot, item.repository.ignoredChecks)
+      );
     },
     author: (item) => {
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
