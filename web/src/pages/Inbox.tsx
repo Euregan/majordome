@@ -133,11 +133,6 @@ const SECTIONS: Array<Section> = [
 ];
 
 // REVIEW_REQUIRED is shown as the "Waiting for approval" status instead
-const REVIEW_STATES: Record<string, string> = {
-  APPROVED: "approved",
-  CHANGES_REQUESTED: "changes requested",
-};
-
 const Setup = () => {
   const [, , connections] = useConnectionsQuery([
     { github: ["login"] },
@@ -297,6 +292,7 @@ const useInboxItems = (all: boolean) =>
       "canMerge",
       "ciRunning",
       "reviewDecision",
+      "approvedBy",
       "myReview",
       "author",
       { repository: ["owner", "name"] },
@@ -389,10 +385,15 @@ const Row = ({
         {item.kind === "TRIAGE_ISSUE"
           ? ` · ${item.identifier}, no PR yet`
           : ` #${item.number}`}
-        {item.kind === "AUTHORED_PR" &&
-          item.reviewDecision &&
-          REVIEW_STATES[item.reviewDecision] &&
-          ` · ${REVIEW_STATES[item.reviewDecision]}`}
+        {item.kind === "AUTHORED_PR" && (
+          <>
+            {item.reviewDecision === "CHANGES_REQUESTED" &&
+              " · changes requested"}
+            {item.approvedBy.length > 0
+              ? ` · approved by ${item.approvedBy.join(", ")}`
+              : item.reviewDecision === "APPROVED" && " · approved"}
+          </>
+        )}
         {item.reasons.length > 0 && ` · ${item.reasons.join(" · ")}`}
         {item.status === "WATCHING" &&
           item.proposal &&

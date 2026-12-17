@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useEffect,
@@ -410,6 +411,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       "canMerge",
       "ciRunning",
       "reviewDecision",
+      "approvedBy",
       "myReview",
       "author",
       "reasons",
@@ -834,6 +836,18 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                 <>
                   {" "}
                   · <span className={ui.mono}>{item.branch}</span>
+                </>
+              )}
+              {item.approvedBy.length > 0 && (
+                <>
+                  {" "}
+                  · approved by{" "}
+                  {item.approvedBy.map((login, index) => (
+                    <Fragment key={login}>
+                      {index > 0 && ", "}
+                      <Avatar login={login} size={16} /> @{login}
+                    </Fragment>
+                  ))}
                 </>
               )}
               {item.canMerge && (

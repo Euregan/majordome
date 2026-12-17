@@ -521,6 +521,18 @@ export const lastReview = (pull: PullSnapshot, login: string) =>
     )
     .at(-1);
 
+/** Reviewers whose latest verdict is an approval; a comment doesn't change a verdict, and a dismissed one no longer counts */
+export const approvers = (pull: PullSnapshot) => {
+  const verdicts = new Map(
+    (pull.reviews ?? [])
+      .filter((r) => r.state === "APPROVED" || r.state === "CHANGES_REQUESTED")
+      .map((r) => [r.author, r.state]),
+  );
+  return [...verdicts.keys()].filter(
+    (author) => verdicts.get(author) === "APPROVED",
+  );
+};
+
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
 /**

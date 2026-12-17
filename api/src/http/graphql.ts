@@ -22,6 +22,7 @@ import {
   searchRepositories,
 } from "../github/client";
 import {
+  approvers,
   canMerge,
   ciRunning,
   lastReview,
@@ -209,6 +210,11 @@ const { listener, subscriptionServer } = server()({
       return item.kind === "TRIAGE_ISSUE"
         ? undefined
         : (snapshot.reviewDecision ?? undefined);
+    },
+    approvedBy: (item) => {
+      if (item.kind !== "AUTHORED_PR") return [];
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return approvers(snapshot);
     },
     myReview: async (item) => {
       if (item.kind !== "REVIEW_REQUEST") return undefined;

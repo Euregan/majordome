@@ -246,6 +246,8 @@ type WorkItem {
   ciRunning: Boolean!
   "APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when no review is required"
   reviewDecision: String
+  "GitHub logins of the reviewers who approved your PR: those whose latest approval or change request is an approval that wasn't dismissed"
+  approvedBy: [String!]!
   "Your latest review of someone else's PR: APPROVED, CHANGES_REQUESTED or COMMENTED; null when you haven't reviewed it"
   myReview: String
   reasons: [String!]!

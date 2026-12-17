@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeAuthored,
   analyzeReview,
+  approvers,
   canMerge,
   ciRunning,
   lastReview,
@@ -165,6 +166,23 @@ describe("lastReview", () => {
       commitId: "bbb",
     });
     expect(lastReview(pull(), "me")).toBeUndefined();
+  });
+});
+
+describe("approvers", () => {
+  it("are the reviewers whose latest verdict is a standing approval", () => {
+    const reviews = [
+      { author: "alice", state: "APPROVED", commitId: "aaa" },
+      { author: "alice", state: "COMMENTED", commitId: "bbb" },
+      { author: "bob", state: "APPROVED", commitId: "aaa" },
+      { author: "bob", state: "CHANGES_REQUESTED", commitId: "bbb" },
+      { author: "carol", state: "CHANGES_REQUESTED", commitId: "aaa" },
+      { author: "carol", state: "APPROVED", commitId: "bbb" },
+      { author: "dave", state: "DISMISSED", commitId: "aaa" },
+      { author: "erin", state: "PENDING", commitId: "bbb" },
+    ];
+    expect(approvers(pull({ reviews }))).toEqual(["alice", "carol"]);
+    expect(approvers(pull())).toEqual([]);
   });
 });
 
