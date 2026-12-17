@@ -56,7 +56,7 @@ The login takes over from `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY`. Run
 
 ### MCP server
 
-The api serves an MCP server at http://localhost:3100/mcp, to add, list, inspect, re-run, dismiss and stop tracking items from Claude Code, and to edit the replies and inline review comments a proposal would post. Approving (commit, push, post) stays in the web app.
+The api serves an MCP server at http://localhost:3100/mcp, to add, list, inspect, re-run, dismiss and stop tracking items from Claude Code, to edit the replies and inline review comments a proposal would post, and to manage the guidelines and the rules Claude proposes (save, dismiss, discuss). Approving (commit, push, post) stays in the web app.
 
 ```sh
 claude mcp add --scope user --transport http majordome http://localhost:3100/mcp

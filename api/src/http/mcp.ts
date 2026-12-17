@@ -5,8 +5,16 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { localhostHostValidation } from "@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js";
 import { db } from "../database";
 import { dismiss, updateProposal } from "../actions";
+import {
+  type Guideline,
+  Prisma,
+  type Repository,
+  WorkItemKind,
+} from "../generated/prisma";
+import { dismissGuidelineProposal, saveGuidelineProposal } from "../guidelines";
 import { toProposal } from "../proposal";
 import { worktreeDiff } from "../git";
+import { discussRule } from "../scheduler";
 import { addItem, OUTDATED, queueRun, removeItem } from "../watcher";
 
 const WEB_URL = "http://localhost:5180";
@@ -45,6 +53,87 @@ const details = async (id: string) => {
     ),
   };
 };
+
+const repositoryName = (repository: Repository | null) =>
+  repository ? `${repository.owner}/${repository.name}` : null;
+
+const findRepositoryId = async (fullName: string) => {
+  const [owner, name] = fullName.split("/");
+  const repository = await db.repository.findFirst({
+    where: {
+      owner: { equals: owner, mode: "insensitive" },
+      name: { equals: name, mode: "insensitive" },
+    },
+  });
+  if (!repository) throw new Error(`${fullName} isn't in Majordome`);
+  return repository.id;
+};
+
+const guidelineSummary = (
+  guideline: Guideline & { repository: Repository | null },
+) => ({
+  id: guideline.id,
+  title: guideline.title,
+  body: guideline.body,
+  kind: guideline.kind,
+  repository: repositoryName(guideline.repository),
+  enabled: guideline.enabled,
+});
+
+const listGuidelines = async () =>
+  (
+    await db.guideline.findMany({
+      orderBy: { createdAt: "asc" },
+      include: { repository: true },
+    })
+  ).map(guidelineSummary);
+
+const PROPOSAL_INCLUDE = {
+  guideline: { include: { repository: true } },
+  repository: true,
+  run: { include: { workItem: true } },
+  discussion: { orderBy: { startedAt: "asc" } },
+} satisfies Prisma.GuidelineProposalInclude;
+
+const proposalSummary = (
+  proposal: Prisma.GuidelineProposalGetPayload<{
+    include: typeof PROPOSAL_INCLUDE;
+  }>,
+) => ({
+  id: proposal.id,
+  title: proposal.title,
+  body: proposal.body,
+  kind: proposal.kind,
+  repository: repositoryName(proposal.repository),
+  rewrites: proposal.guideline ? guidelineSummary(proposal.guideline) : null,
+  item: { id: proposal.run.workItem.id, title: proposal.run.workItem.title },
+  discussion: proposal.discussion.map((run) => ({
+    message: run.feedback ?? "",
+    answer: run.answer,
+    status: run.status,
+    error: run.error,
+  })),
+});
+
+const listProposals = async (itemId?: string) =>
+  (
+    await db.guidelineProposal.findMany({
+      where: itemId ? { run: { workItemId: itemId } } : {},
+      orderBy: { createdAt: "asc" },
+      include: PROPOSAL_INCLUDE,
+    })
+  ).map(proposalSummary);
+
+const KIND = z
+  .enum(WorkItemKind)
+  .describe(
+    "The work it applies to: AUTHORED_PR (your PRs), REVIEW_REQUEST (reviewing someone else's PR) or TRIAGE_ISSUE (fixing a Linear issue)",
+  );
+
+const REPOSITORY = z
+  .string()
+  .regex(/^[\w.-]+\/[\w.-]+$/, "Expected the repository as owner/name")
+  .describe("owner/name of a repository in Majordome");
 
 const json = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -220,6 +309,166 @@ const buildServer = () => {
     async ({ id }) => {
       await removeItem(id);
       return json(summary(await findItem(id)));
+    },
+  );
+
+  server.registerTool(
+    "list_guidelines",
+    {
+      description:
+        "List the guidelines added to Claude's instructions when it works on an item. A guideline whose kind or repository is null applies to every kind of work or every repository; a disabled one isn't applied.",
+    },
+    async () => json(await listGuidelines()),
+  );
+
+  server.registerTool(
+    "add_guideline",
+    {
+      description:
+        "Add a guideline to Claude's instructions. Without a kind or a repository, it applies to every kind of work or every repository. Returns it as list_guidelines does.",
+      inputSchema: {
+        title: z.string(),
+        body: z.string(),
+        kind: KIND.optional(),
+        repository: REPOSITORY.optional(),
+      },
+    },
+    async ({ title, body, kind, repository }) =>
+      json(
+        guidelineSummary(
+          await db.guideline.create({
+            data: {
+              title,
+              body,
+              kind,
+              repositoryId: repository && (await findRepositoryId(repository)),
+            },
+            include: { repository: true },
+          }),
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "update_guideline",
+    {
+      description:
+        "Edit a guideline: only the fields given change. A null kind or repository applies it to every kind of work or every repository. Returns it as list_guidelines does.",
+      inputSchema: {
+        id: z.string(),
+        title: z.string().optional(),
+        body: z.string().optional(),
+        kind: KIND.nullable().optional(),
+        repository: REPOSITORY.nullable().optional(),
+        enabled: z.boolean().optional(),
+      },
+    },
+    async ({ id, repository, ...data }) =>
+      json(
+        guidelineSummary(
+          await db.guideline.update({
+            where: { id },
+            data: {
+              ...data,
+              repositoryId: repository && (await findRepositoryId(repository)),
+            },
+            include: { repository: true },
+          }),
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "delete_guideline",
+    {
+      description:
+        "Delete a guideline, and the rules Claude proposed to rewrite it. Returns the remaining guidelines as list_guidelines does.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      await db.guideline.delete({ where: { id } });
+      return json(await listGuidelines());
+    },
+  );
+
+  server.registerTool(
+    "list_guideline_proposals",
+    {
+      description:
+        "List the rules Claude proposed from your feedback, until they're saved or dismissed: each adds a guideline, or rewrites the one in `rewrites`. Each comes with the item whose feedback led to it, and your discussion with Claude about it.",
+      inputSchema: {
+        itemId: z
+          .string()
+          .optional()
+          .describe("Only the rules proposed from feedback on this item"),
+      },
+    },
+    async ({ itemId }) => json(await listProposals(itemId)),
+  );
+
+  server.registerTool(
+    "save_guideline_proposal",
+    {
+      description:
+        "Save a rule Claude proposed: adds it to the guidelines, or rewrites the guideline it's about. The fields given replace what Claude proposed; a null kind or repository applies it to every kind of work or every repository. Returns the guideline as list_guidelines does.",
+      inputSchema: {
+        id: z.string(),
+        title: z.string().optional(),
+        body: z.string().optional(),
+        kind: KIND.nullable().optional(),
+        repository: REPOSITORY.nullable().optional(),
+      },
+    },
+    async ({ id, title, body, kind, repository }) => {
+      const proposal = await db.guidelineProposal.findUniqueOrThrow({
+        where: { id },
+      });
+      return json(
+        guidelineSummary(
+          await saveGuidelineProposal(id, {
+            title: title ?? proposal.title,
+            body: body ?? proposal.body,
+            kind: kind === undefined ? proposal.kind : kind,
+            repositoryId:
+              repository === undefined
+                ? proposal.repositoryId
+                : repository && (await findRepositoryId(repository)),
+          }),
+        ),
+      );
+    },
+  );
+
+  server.registerTool(
+    "dismiss_guideline_proposal",
+    {
+      description:
+        "Dismiss a rule Claude proposed. Returns the remaining ones as list_guideline_proposals does.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      await dismissGuidelineProposal(id);
+      return json(await listProposals());
+    },
+  );
+
+  server.registerTool(
+    "discuss_guideline_proposal",
+    {
+      description:
+        "Send Claude a message about a rule it proposed. Claude answers in the background and can change the rule: list_guideline_proposals shows its answer once the discussion turn's status is no longer RUNNING. Returns the rule as list_guideline_proposals does.",
+      inputSchema: { id: z.string(), message: z.string() },
+    },
+    async ({ id, message }) => {
+      await discussRule(id, message);
+      return json(
+        proposalSummary(
+          await db.guidelineProposal.findUniqueOrThrow({
+            where: { id },
+            include: PROPOSAL_INCLUDE,
+          }),
+        ),
+      );
     },
   );
 

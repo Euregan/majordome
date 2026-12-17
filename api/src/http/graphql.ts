@@ -31,6 +31,7 @@ import {
   type Comment,
   type PullSnapshot,
 } from "../github/pulls";
+import { dismissGuidelineProposal, saveGuidelineProposal } from "../guidelines";
 import { getLinearViewer, listTeams } from "../linear/client";
 import { itemPageChanged, live } from "../live";
 import { repoDir, worktreeDir } from "../paths";
@@ -126,12 +127,6 @@ const discussionRuns = async (workItemId: string) => {
       })
     : [];
 };
-
-/** Tells the item's page about a change to the rules proposed on it */
-const proposalChanged = async (runId: string) =>
-  itemPageChanged(
-    (await db.run.findUniqueOrThrow({ where: { id: runId } })).workItemId,
-  );
 
 const discussionTurn = (run: Run) => ({
   id: run.id,
@@ -544,30 +539,15 @@ const { listener, subscriptionServer } = server()({
       await db.guideline.delete({ where: { id } });
       return true;
     },
-    saveGuidelineProposal: async ({ id, title, body, kind, repositoryId }) => {
-      const proposal = await db.guidelineProposal.findUniqueOrThrow({
-        where: { id },
-      });
-      const data = {
+    saveGuidelineProposal: ({ id, title, body, kind, repositoryId }) =>
+      saveGuidelineProposal(id, {
         title,
         body,
         kind: kind ?? null,
         repositoryId: repositoryId || null,
-      };
-      const guideline = proposal.guidelineId
-        ? await db.guideline.update({
-            where: { id: proposal.guidelineId },
-            data,
-            include: { repository: true },
-          })
-        : await db.guideline.create({ data, include: { repository: true } });
-      await db.guidelineProposal.delete({ where: { id } });
-      await proposalChanged(proposal.runId);
-      return guideline;
-    },
+      }),
     dismissGuidelineProposal: async ({ id }) => {
-      const proposal = await db.guidelineProposal.delete({ where: { id } });
-      await proposalChanged(proposal.runId);
+      await dismissGuidelineProposal(id);
       return true;
     },
     discussGuidelineProposal: async ({ id, message }) => {
