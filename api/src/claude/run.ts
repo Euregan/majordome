@@ -26,6 +26,7 @@ import {
   proposalFromClaude,
   ruleProposals,
   toProposal,
+  type RuleProposal,
 } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
 import {
@@ -38,6 +39,8 @@ import {
   REMOVAL_SCHEMA,
   REVIEW_DISCUSSION_SCHEMA,
   reviewDiscussionTask,
+  RULE_DISCUSSION_SCHEMA,
+  ruleDiscussionTask,
 } from "./prompts";
 
 type ItemWithRepo = WorkItem & { repository: Repository };
@@ -169,14 +172,19 @@ const worktreeSpec = (item: ItemWithRepo): WorktreeSpec => {
 
 /**
  * What every run on an item shares. Claude Code files a session under its working directory,
- * so resuming or forking one needs the directory it started in.
+ * so resuming or forking one needs the directory it started in. Once the item is handled its
+ * worktree is gone, and only the rules it led to can still be discussed.
  */
-const sessionOptions = async (item: ItemWithRepo, checkout: string | null) =>
-  ({
-    cwd: checkout ?? worktreeDir(item.id),
-    additionalDirectories: checkout
-      ? [worktreeDir(item.id), contextDir(item.id)]
-      : [contextDir(item.id)],
+const sessionOptions = async (item: ItemWithRepo, checkout: string | null) => {
+  const worktree = existsSync(worktreeDir(item.id))
+    ? worktreeDir(item.id)
+    : null;
+  return {
+    cwd: checkout ?? worktree ?? contextDir(item.id),
+    additionalDirectories: [
+      ...(checkout && worktree ? [worktree] : []),
+      contextDir(item.id),
+    ],
     env: claudeEnv(),
     model: (await getSetting(SETTINGS.claudeModel)) || undefined,
     // bypassPermissions requires a non-root user, or IS_SANDBOX=1
@@ -220,56 +228,61 @@ const sessionOptions = async (item: ItemWithRepo, checkout: string | null) =>
         .join("\n\n"),
     },
     stderr: (data) => console.error(`[claude ${item.id}]`, data.trimEnd()),
-  }) satisfies Options;
+  } satisfies Options;
+};
+
+/** What a rule Claude proposes stores. Null when it would leave the guideline it rewrites as it is. */
+const ruleData = async (item: ItemWithRepo, rule: RuleProposal) => {
+  const guideline = rule.guidelineId
+    ? await db.guideline.findUnique({ where: { id: rule.guidelineId } })
+    : null;
+  if (guideline?.body.trim() === rule.body) return null;
+  return {
+    guidelineId: guideline?.id ?? null,
+    title: rule.title,
+    body: rule.body,
+    // A rewrite keeps the scope the user gave the guideline
+    kind: guideline ? guideline.kind : rule.everyKind ? null : item.kind,
+    repositoryId: guideline
+      ? guideline.repositoryId
+      : rule.everyRepository
+        ? null
+        : item.repositoryId,
+  };
+};
 
 /** Stores the rules Claude proposes from the feedback a run was started with, for the user to save or dismiss */
-const proposeRules = async (item: ItemWithRepo, run: Run, output: unknown) => {
+const proposeRules = async (
+  item: ItemWithRepo,
+  run: Run,
+  rules: Array<RuleProposal>,
+) => {
   if (!run.feedback) return;
-  for (const rule of ruleProposals(output)) {
-    const guideline = rule.guidelineId
-      ? await db.guideline.findUnique({ where: { id: rule.guidelineId } })
-      : null;
-    if (guideline?.body.trim() === rule.body) continue;
-    await db.guidelineProposal.create({
-      data: {
-        runId: run.id,
-        guidelineId: guideline?.id,
-        title: rule.title,
-        body: rule.body,
-        // A rewrite keeps the scope the user gave the guideline
-        kind: guideline ? guideline.kind : rule.everyKind ? null : item.kind,
-        repositoryId: guideline
-          ? guideline.repositoryId
-          : rule.everyRepository
-            ? null
-            : item.repositoryId,
-      },
-    });
+  for (const rule of rules) {
+    const data = await ruleData(item, rule);
+    if (data)
+      await db.guidelineProposal.create({ data: { ...data, runId: run.id } });
   }
 };
 
 /**
- * Turns what the user did to the review (a comment removed, comments of their own) into proposed
- * rules, on a fork of the session behind the proposal: the session and the proposal stay as they
- * are, so the user keeps reviewing meanwhile.
+ * A run that only answers the user, with read-only tools: `start` gives its prompt and options,
+ * and `apply` stores what it returned besides its answer
  */
-export const learn = async (
-  item: ItemWithRepo,
+const answer = async (
   run: Run,
-  sessionId: string,
-  task: (item: ItemWithRepo, run: Run) => string,
+  start: () => Promise<{ prompt: string; options: Options }>,
+  apply: (output: unknown) => Promise<void>,
 ) => {
   try {
+    const { prompt, options } = await start();
     let output: unknown = null;
     let failure: string | null = null;
     for await (const message of query({
-      prompt: task(item, run),
+      prompt,
       options: {
-        ...(await sessionOptions(item, await localCheckout(item.repository))),
-        resume: sessionId,
-        forkSession: true,
+        ...options,
         disallowedTools: ["Bash", "Edit", "Write", "NotebookEdit"],
-        outputFormat: { type: "json_schema", schema: REMOVAL_SCHEMA },
       },
     })) {
       if (message.type !== "result") continue;
@@ -282,7 +295,7 @@ export const learn = async (
       else failure = `Claude stopped: ${message.subtype}`;
     }
     if (!output) throw new Error(failure ?? "Claude returned nothing");
-    await proposeRules(item, run, output);
+    await apply(output);
     const { answer } = output as { answer?: unknown };
     await db.run.update({
       where: { id: run.id },
@@ -303,6 +316,63 @@ export const learn = async (
     });
   }
 };
+
+/**
+ * Turns what the user did to the review (a comment removed, comments of their own) into proposed
+ * rules, on a fork of the session behind the proposal: the session and the proposal stay as they
+ * are, so the user keeps reviewing meanwhile.
+ */
+export const learn = (
+  item: ItemWithRepo,
+  run: Run,
+  sessionId: string,
+  task: (item: ItemWithRepo, run: Run) => string,
+) =>
+  answer(
+    run,
+    async () => ({
+      prompt: task(item, run),
+      options: {
+        ...(await sessionOptions(item, await localCheckout(item.repository))),
+        resume: sessionId,
+        forkSession: true,
+        outputFormat: { type: "json_schema", schema: REMOVAL_SCHEMA },
+      },
+    }),
+    (output) => proposeRules(item, run, ruleProposals(output)),
+  );
+
+/** Answers the user's message about a rule Claude proposed, and rewrites the rule when the discussion changes it */
+export const reviseRule = (item: ItemWithRepo, run: Run, proposalId: string) =>
+  answer(
+    run,
+    async () => {
+      // The run's working directory when the item's worktree is gone
+      await mkdir(contextDir(item.id), { recursive: true });
+      return {
+        prompt: await ruleDiscussionTask(item, run, proposalId),
+        options: {
+          ...(await sessionOptions(item, await localCheckout(item.repository))),
+          outputFormat: {
+            type: "json_schema",
+            schema: RULE_DISCUSSION_SCHEMA,
+          },
+        },
+      };
+    },
+    async (output) => {
+      const [rule, ...split] = ruleProposals(output);
+      if (!rule) return;
+      const data = await ruleData(item, rule);
+      // The user may have saved or dismissed it while Claude was answering
+      if (
+        data &&
+        (await db.guidelineProposal.findUnique({ where: { id: proposalId } }))
+      )
+        await db.guidelineProposal.update({ where: { id: proposalId }, data });
+      await proposeRules(item, run, split);
+    },
+  );
 
 /**
  * Runs Claude Code on an item and stores its proposal. A run with feedback
@@ -447,7 +517,7 @@ export const runClaude = async (
       await git(cwd, ["reset", "-q", "--mixed", head]);
     }
 
-    await proposeRules(item, run, output);
+    await proposeRules(item, run, ruleProposals(output));
 
     if (discussing) {
       const { answer, proposal } =

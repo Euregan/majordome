@@ -389,6 +389,25 @@ export const REMOVAL_SCHEMA: Schema = {
   },
 };
 
+/** The output of a discussion about a rule Claude proposed */
+export const RULE_DISCUSSION_SCHEMA: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["answer", "rules"],
+  properties: {
+    answer: {
+      type: "string",
+      description:
+        "Your answer to the user, for them only: what you think, and what you changed in the rule (markdown)",
+    },
+    rules: {
+      ...rules,
+      description:
+        "The rule as you now propose it, when the discussion changes it; several only when the user wants it split, the first one taking its place. Empty keeps it as it is",
+    },
+  },
+};
+
 type ItemWithRepo = WorkItem & { repository: Repository };
 
 const reviewComment = (item: ItemWithRepo, commentId: string | null) => {
@@ -452,6 +471,71 @@ export const ownCommentsTask = (item: ItemWithRepo) =>
     "Each is something you did not raise. Decide which of them show what the user wants caught in every review like this one, not a one-off remark about this PR, and return the rules to propose.",
     "Check the guidelines you already have first: rewrite the one that should have made you raise it rather than adding a near duplicate.",
   ].join("\n");
+
+const WORK: Record<WorkItemKind, string> = {
+  AUTHORED_PR: "updating the user's own pull requests",
+  REVIEW_REQUEST: "reviewing other people's pull requests",
+  TRIAGE_ISSUE: "fixing triaged issues",
+};
+
+/**
+ * The user's message about a rule Claude proposed. A rule can be discussed after the item's
+ * worktree and session are gone, so each message comes with what led to the rule and the discussion so far.
+ */
+export const ruleDiscussionTask = async (
+  item: ItemWithRepo,
+  run: Run,
+  proposalId: string,
+) => {
+  const proposal = await db.guidelineProposal.findUnique({
+    where: { id: proposalId },
+    include: {
+      guideline: true,
+      repository: true,
+      run: true,
+      discussion: {
+        where: { status: "SUCCEEDED", id: { not: run.id } },
+        orderBy: { startedAt: "asc" },
+      },
+    },
+  });
+  if (!proposal) throw new Error("This rule was saved or dismissed");
+  const scope = `It applies to ${proposal.kind ? WORK[proposal.kind] : "every kind of work"}, in ${proposal.repository ? `${proposal.repository.owner}/${proposal.repository.name}` : "every repository"}.`;
+  return [
+    `You proposed a rule to the user from their feedback on your work on "${item.title}" (${item.url}). Their feedback:`,
+    quote(proposal.run.feedback ?? ""),
+    "",
+    proposal.guideline
+      ? `It rewrites their guideline "${proposal.guideline.title}" [${proposal.guideline.id}], which says now:\n${quote(proposal.guideline.body)}\n\nas:`
+      : "It adds this guideline:",
+    `## ${proposal.title}`,
+    proposal.body.trim(),
+    "",
+    proposal.guideline
+      ? `${scope} A rewrite keeps the guideline's scope: only the user can change it.`
+      : scope,
+    ...(proposal.discussion.length
+      ? [
+          "",
+          "Your discussion about it so far:",
+          ...proposal.discussion.flatMap((turn) => [
+            "",
+            "The user:",
+            quote(turn.feedback ?? ""),
+            "You:",
+            quote(turn.answer ?? ""),
+          ]),
+        ]
+      : []),
+    "",
+    "The user's message:",
+    (run.feedback ?? "").trim(),
+    "",
+    "Answer them. If you need more from them, ask in your answer: they can write back.",
+    "When the discussion changes the rule, return it as you now propose it, in full, as you would propose a rule from their feedback. Leave rules empty to keep it as it is. Saving or dismissing it is up to the user.",
+    "Do not modify any file.",
+  ].join("\n");
+};
 
 const threadLocation = (thread: { path: string; line: number | null }) =>
   `${thread.path}${thread.line ? `:${thread.line}` : ""}`;

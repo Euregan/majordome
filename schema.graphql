@@ -95,6 +95,8 @@ type GuidelineProposal {
   runId: ID!
   "The item that feedback was about"
   workItem: WorkItem!
+  "Your discussion with Claude about it"
+  discussion: [DiscussionTurn!]!
 }
 
 "What a reply does about the feedback it answers: FIXED in the code, ANSWERED without a code change, or DISMISSED (not acted on, the reply says why)"
@@ -377,6 +379,8 @@ type Mutation {
     repositoryId: ID
   ): Guideline!
   dismissGuidelineProposal(id: ID!): Boolean!
+  "Sends a message about a rule Claude proposed. Claude answers, and can change the rule."
+  discussGuidelineProposal(id: ID!, message: String!): GuidelineProposal!
 
   "Polls GitHub and Linear now"
   refresh: Boolean!

@@ -1,10 +1,13 @@
 import { useState } from "react";
-import { BookText, Lightbulb } from "lucide-react";
+import { BookText, Lightbulb, MessagesSquare } from "lucide-react";
 import {
+  useDiscussGuidelineProposalMutation,
   useDismissGuidelineProposalMutation,
   useSaveGuidelineProposalMutation,
+  type RunStatus,
 } from "../api";
 import { KIND_LABELS } from "../labels";
+import { Discussion } from "./Discussion";
 import { GuidelineEditor } from "./GuidelineEditor";
 import { Markdown } from "./Markdown";
 import * as ui from "../ui.css";
@@ -13,7 +16,10 @@ import * as css from "./Rules.css";
 type Kind = keyof typeof KIND_LABELS;
 type Repository = { id: string; owner: string; name: string };
 
-/** A rule Claude proposes from the user's feedback, for them to save, reword or dismiss. `onDone` follows either. */
+/**
+ * A rule Claude proposes from the user's feedback, for them to discuss with Claude, save, reword or
+ * dismiss. `onDone` follows saving or dismissing.
+ */
 export const RuleProposal = ({
   proposal,
   onDone,
@@ -25,10 +31,23 @@ export const RuleProposal = ({
     kind: Kind | null;
     repository: Repository | null;
     guideline: { title: string; body: string } | null;
+    discussion: Array<{
+      id: string;
+      message: string;
+      answer: string | null;
+      status: RunStatus;
+      error: string | null;
+    }>;
   };
   onDone: () => void;
 }) => {
   const [editing, setEditing] = useState(false);
+  const [discussing, setDiscussing] = useState(false);
+  const [discuss] = useDiscussGuidelineProposalMutation(["id"]);
+  // Saving now would drop the change Claude is making to the rule
+  const answering = proposal.discussion.some(
+    (turn) => turn.status === "RUNNING",
+  );
   const [save, saving, error] = useSaveGuidelineProposalMutation(
     ["id"],
     [async () => onDone()],
@@ -88,7 +107,7 @@ export const RuleProposal = ({
       <div className={ui.row}>
         <button
           className={ui.primary}
-          disabled={saving || dismissing}
+          disabled={saving || dismissing || answering}
           onClick={() =>
             save({
               id: proposal.id,
@@ -102,11 +121,21 @@ export const RuleProposal = ({
           {saving ? "Saving…" : "Save rule"}
         </button>
         <button
-          disabled={saving || dismissing}
+          disabled={saving || dismissing || answering}
           onClick={() => setEditing(true)}
         >
           Edit
         </button>
+        {!discussing && proposal.discussion.length === 0 && (
+          <button
+            disabled={saving || dismissing}
+            onClick={() => setDiscussing(true)}
+          >
+            <span className={ui.row}>
+              <MessagesSquare size={14} /> Discuss
+            </span>
+          </button>
+        )}
         <button
           disabled={saving || dismissing}
           onClick={() => dismiss({ id: proposal.id }).catch(() => undefined)}
@@ -114,6 +143,15 @@ export const RuleProposal = ({
           Dismiss
         </button>
       </div>
+      {(discussing || proposal.discussion.length > 0) && (
+        <Discussion
+          turns={proposal.discussion}
+          startOpen
+          disabled={saving || dismissing || answering}
+          placeholder="Ask Claude why, or tell it how to change the rule"
+          onSend={(message) => discuss({ id: proposal.id, message })}
+        />
+      )}
     </div>
   );
 };

@@ -51,15 +51,18 @@ export const db = client.$extends({
         return result;
       },
     },
+    // A discussion about a proposed rule shows with the rule, wherever the rule is listed
     run: {
       create: async ({ args, query }) => {
         const run = await query(args);
         itemPageChanged(run.workItemId ?? null);
+        if (run.guidelineProposalId) guidelineProposalsChanged();
         return run;
       },
       update: async ({ args, query }) => {
         const run = await query(args);
         itemPageChanged(run.workItemId ?? null);
+        if (run.guidelineProposalId) guidelineProposalsChanged();
         return run;
       },
       updateMany: async ({ args, query }) => {
@@ -81,6 +84,11 @@ export const db = client.$extends({
     },
     guidelineProposal: {
       create: async ({ args, query }) => {
+        const proposal = await query(args);
+        guidelineProposalsChanged();
+        return proposal;
+      },
+      update: async ({ args, query }) => {
         const proposal = await query(args);
         guidelineProposalsChanged();
         return proposal;

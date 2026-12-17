@@ -42,7 +42,12 @@ import {
   setSetting,
   SETTINGS,
 } from "../settings";
-import { discuss, explainRemoval, latestSession } from "../scheduler";
+import {
+  discuss,
+  discussRule,
+  explainRemoval,
+  latestSession,
+} from "../scheduler";
 import { addItem, OUTDATED, pollNow, queueRun, removeItem } from "../watcher";
 
 const connections = async () => {
@@ -352,6 +357,13 @@ const { listener, subscriptionServer } = server()({
         where: { runs: { some: { id: proposal.runId } } },
         include: { repository: true },
       }),
+    discussion: async (proposal) =>
+      (
+        await db.run.findMany({
+          where: { guidelineProposalId: proposal.id },
+          orderBy: { startedAt: "asc" },
+        })
+      ).map(discussionTurn),
   },
   CommentDiscussion: {},
   Reply: {},
@@ -552,6 +564,16 @@ const { listener, subscriptionServer } = server()({
       const proposal = await db.guidelineProposal.delete({ where: { id } });
       await proposalChanged(proposal.runId);
       return true;
+    },
+    discussGuidelineProposal: async ({ id, message }) => {
+      await discussRule(id, message);
+      return db.guidelineProposal.findUniqueOrThrow({
+        where: { id },
+        include: {
+          guideline: { include: { repository: true } },
+          repository: true,
+        },
+      });
     },
 
     refresh: async () => {

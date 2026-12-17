@@ -43,6 +43,7 @@ export const Guidelines = () => {
     { repository: ["id", "owner", "name"] },
     { guideline: ["title", "body"] },
     { workItem: ["id", "title"] },
+    { discussion: ["id", "message", "answer", "status", "error"] },
   ]);
   const [remove] = useDeleteGuidelineMutation([async () => refetch()]);
   const [editing, setEditing] = useState<string | null>(null);

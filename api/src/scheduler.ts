@@ -1,6 +1,6 @@
 import { db } from "./database";
 import { ownCommentsTask, removalTask } from "./claude/prompts";
-import { learn, runClaude, runningCount } from "./claude/run";
+import { learn, reviseRule, runClaude, runningCount } from "./claude/run";
 import type { PullSnapshot } from "./github/pulls";
 import { ownComments, toProposal } from "./proposal";
 import { getNumberSetting, SETTINGS } from "./settings";
@@ -160,6 +160,35 @@ export const explainRemoval = async (
     },
   });
   void learn(item, run, session.sessionId, removalTask);
+};
+
+/**
+ * Sends the user's message about a rule Claude proposed. It starts right away, and leaves the item as
+ * it is: the rule is apart from the proposal, and is often discussed once the item is handled.
+ */
+export const discussRule = async (id: string, message: string) => {
+  if (!message.trim()) throw new Error("Write a message first");
+  const proposal = await db.guidelineProposal.findUniqueOrThrow({
+    where: { id },
+    include: {
+      run: { include: { workItem: { include: { repository: true } } } },
+    },
+  });
+  if (
+    await db.run.findFirst({
+      where: { guidelineProposalId: id, status: "RUNNING" },
+    })
+  )
+    throw new Error("Claude is still answering your last message");
+  const run = await db.run.create({
+    data: {
+      workItemId: proposal.run.workItemId,
+      guidelineProposalId: id,
+      trigger: `Discussion on the rule "${proposal.title}"`,
+      feedback: message.trim(),
+    },
+  });
+  void reviseRule(proposal.run.workItem, run, id);
 };
 
 /** Has Claude propose rules from the inline comments the user added themselves to the review they just submitted */

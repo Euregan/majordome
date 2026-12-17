@@ -468,6 +468,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
           "runId",
           { repository: ["id", "owner", "name"] },
           { guideline: ["title", "body"] },
+          { discussion: ["id", "message", "answer", "status", "error"] },
         ],
       },
       {
