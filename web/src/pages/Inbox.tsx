@@ -33,7 +33,8 @@ import * as style from "./Inbox.css";
 import { useListMotion } from "./useListMotion";
 
 type Section = {
-  id: "merge" | "review" | "progress" | "approval" | "watching" | "closed";
+  id:
+    "merge" | "review" | "progress" | "approval" | "ci" | "watching" | "closed";
   title: string;
   statuses: ReadonlyArray<DisplayStatus>;
   mergeable?: boolean;
@@ -115,6 +116,12 @@ const SECTIONS: Array<Section> = [
     title: "Waiting for approval",
     statuses: ["WAITING_APPROVAL"],
     implied: "WAITING_APPROVAL",
+  },
+  {
+    id: "ci",
+    title: "CI running",
+    statuses: ["CI_RUNNING"],
+    implied: "CI_RUNNING",
   },
   {
     id: "watching",
@@ -288,6 +295,7 @@ const useInboxItems = (all: boolean) =>
       "error",
       "activityAt",
       "canMerge",
+      "ciRunning",
       "reviewDecision",
       "myReview",
       "author",

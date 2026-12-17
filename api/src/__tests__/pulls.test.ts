@@ -3,6 +3,7 @@ import {
   analyzeAuthored,
   analyzeReview,
   canMerge,
+  ciRunning,
   lastReview,
   type PullSnapshot,
   versionOf,
@@ -187,6 +188,22 @@ describe("canMerge", () => {
     expect(canMerge(unstable, ["pii-check", "checklist"])).toBe(true);
     expect(canMerge(unstable, ["pii-check"])).toBe(false);
     expect(canMerge(unstable, [])).toBe(false);
+  });
+});
+
+describe("ciRunning", () => {
+  it("is a PR with an unfinished check that isn't ignored", () => {
+    const checks = [
+      { name: "test", state: "SUCCESS", url: null, jobId: 1 },
+      { name: "lint", state: "FAILURE", url: null, jobId: 2 },
+      { name: "deploy", state: "PENDING", url: null, jobId: 3 },
+      { name: "ci/legacy", state: "EXPECTED", url: null, jobId: null },
+    ];
+    expect(ciRunning(pull({ checks }), [])).toBe(true);
+    expect(ciRunning(pull({ checks }), ["deploy"])).toBe(true);
+    expect(ciRunning(pull({ checks }), ["deploy", "ci/legacy"])).toBe(false);
+    expect(ciRunning(pull({ checks: checks.slice(0, 2) }), [])).toBe(false);
+    expect(ciRunning(pull(), [])).toBe(false);
   });
 });
 

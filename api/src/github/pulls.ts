@@ -535,5 +535,13 @@ export const canMerge = (pull: PullSnapshot, ignoredChecks: Array<string>) =>
         (c) => PASSED.has(c.state) || ignoredChecks.includes(c.name),
       )));
 
+// A check run that isn't completed is PENDING; a status context is EXPECTED until it reports
+const UNFINISHED = new Set(["PENDING", "EXPECTED"]);
+
+export const ciRunning = (pull: PullSnapshot, ignoredChecks: Array<string>) =>
+  pull.checks.some(
+    (c) => UNFINISHED.has(c.state) && !ignoredChecks.includes(c.name),
+  );
+
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);

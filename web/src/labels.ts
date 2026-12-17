@@ -28,6 +28,8 @@ export const STATUS_LABELS = {
   FAILED: "Failed",
   DISMISSED: "Dismissed",
   CLOSED: "Closed",
+  // Display only: one of your PRs with nothing for Claude to do, waiting on its CI
+  CI_RUNNING: "CI running",
   // Display only: one of your PRs with nothing for Claude to do, waiting on reviewers
   WAITING_APPROVAL: "Waiting for approval",
 } as const;
@@ -44,24 +46,33 @@ export const STATUS_COLORS: Record<keyof typeof STATUS_LABELS, string> = {
   FAILED: theme.color.foreground.negative,
   DISMISSED: theme.color.foreground.subtle,
   CLOSED: theme.color.foreground.subtle,
+  CI_RUNNING: theme.color.foreground.active,
   WAITING_APPROVAL: theme.color.foreground.warning,
 };
 
 export type DisplayStatus = keyof typeof STATUS_LABELS;
 
-/** The workflow status, except your idle PRs that GitHub says still need an approving review */
+/**
+ * The workflow status, except your idle PRs whose CI is still running, and those GitHub says
+ * still need an approving review. Reviewers tend to wait for CI, so running CI comes first.
+ */
 export const displayStatus = (item: {
   kind: keyof typeof KIND_LABELS;
-  status: Exclude<DisplayStatus, "WAITING_APPROVAL">;
+  status: Exclude<DisplayStatus, "CI_RUNNING" | "WAITING_APPROVAL">;
   reviewDecision: string | null;
   canMerge: boolean;
-}): DisplayStatus =>
-  item.kind === "AUTHORED_PR" &&
-  ["WATCHING", "DISMISSED", "DONE"].includes(item.status) &&
-  item.reviewDecision === "REVIEW_REQUIRED" &&
-  !item.canMerge
-    ? "WAITING_APPROVAL"
-    : item.status;
+  ciRunning: boolean;
+}): DisplayStatus => {
+  if (
+    item.kind !== "AUTHORED_PR" ||
+    !["WATCHING", "DISMISSED", "DONE"].includes(item.status) ||
+    item.canMerge
+  )
+    return item.status;
+  if (item.ciRunning) return "CI_RUNNING";
+  if (item.reviewDecision === "REVIEW_REQUIRED") return "WAITING_APPROVAL";
+  return item.status;
+};
 
 const MY_REVIEWS: Record<string, { label: string; color: string }> = {
   APPROVED: { label: "You approved", color: theme.color.foreground.positive },

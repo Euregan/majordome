@@ -23,6 +23,7 @@ import {
 } from "../github/client";
 import {
   canMerge,
+  ciRunning,
   lastReview,
   pendingComments,
   pendingThreads,
@@ -190,6 +191,13 @@ const { listener, subscriptionServer } = server()({
       return (
         item.kind === "AUTHORED_PR" &&
         canMerge(snapshot, item.repository.ignoredChecks)
+      );
+    },
+    ciRunning: (item) => {
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return (
+        item.kind === "AUTHORED_PR" &&
+        ciRunning(snapshot, item.repository.ignoredChecks)
       );
     },
     author: (item) => {
