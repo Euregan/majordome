@@ -251,6 +251,8 @@ type WorkItem {
   "Linear identifier, e.g. ENG-123"
   identifier: String
   branch: String
+  "The branch the PR targets; null for triage issues"
+  baseBranch: String
   "GitHub login of the PR's author; null for triage issues"
   author: String
   "Your PR is approved, green and conflict-free: GitHub would let you merge it now"

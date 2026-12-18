@@ -408,6 +408,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       "number",
       "identifier",
       "branch",
+      "baseBranch",
       "canMerge",
       "ciRunning",
       "reviewDecision",
@@ -871,6 +872,17 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                 >
                   {item.branch}
                 </span>
+                {item.baseBranch && (
+                  <>
+                    →
+                    <span
+                      className={`${ui.mono} ${css.branch}`}
+                      title={item.baseBranch}
+                    >
+                      {item.baseBranch}
+                    </span>
+                  </>
+                )}
               </span>
             )}
             {item.pullStat && (
