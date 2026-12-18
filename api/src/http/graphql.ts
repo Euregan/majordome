@@ -121,7 +121,11 @@ const discussionRuns = async (workItemId: string) => {
         where: {
           workItemId,
           sessionId: session.sessionId,
-          OR: [{ threadId: { not: null } }, { path: { not: null } }],
+          OR: [
+            { threadId: { not: null } },
+            { conversationCommentId: { not: null } },
+            { path: { not: null } },
+          ],
         },
         orderBy: { startedAt: "asc" },
       })
@@ -301,10 +305,25 @@ const { listener, subscriptionServer } = server()({
     newComments: async (item) => {
       if (item.kind !== "AUTHORED_PR") return [];
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
-      return pendingComments(
+      const pending = pendingComments(
         snapshot,
         (await getSetting(SETTINGS.githubLogin)) ?? "",
-      ).map(pullComment);
+      );
+      const discussions = await discussionRuns(item.id);
+      // A discussed comment stays listed once it isn't new anymore, or its discussion would vanish
+      return snapshot.comments.flatMap((comment) => {
+        const discussion = discussions.filter(
+          (run) => run.conversationCommentId === comment.id,
+        );
+        return pending.includes(comment) || discussion.length > 0
+          ? [
+              {
+                ...pullComment(comment),
+                discussion: discussion.map(discussionTurn),
+              },
+            ]
+          : [];
+      });
     },
     diff: (item) => worktreeDiff(item.id),
     diffStat: (item) =>
@@ -369,6 +388,7 @@ const { listener, subscriptionServer } = server()({
   Reply: {},
   ReviewComment: {},
   PullComment: {},
+  ConversationComment: {},
   ReviewThread: {},
   DiscussionTurn: {},
   ChangeDiscussion: {},
@@ -588,6 +608,10 @@ const { listener, subscriptionServer } = server()({
     },
     discuss: async ({ id, threadId, message }) => {
       await discuss(id, { threadId }, message);
+      return workItem(id);
+    },
+    discussConversationComment: async ({ id, commentId, message }) => {
+      await discuss(id, { conversationCommentId: commentId }, message);
       return workItem(id);
     },
     discussComment: async ({ id, commentId, message }) => {

@@ -171,11 +171,65 @@ describe("applyDiscussion", () => {
         {
           answer: "It's tested in the e2e suite",
           replies: [],
+          conversationReplies: null,
           commitMessage: null,
         },
         threadIds,
       ).proposal,
     ).toEqual(proposal);
+  });
+
+  it("replaces every reply in the conversation with the ones Claude returns", () => {
+    const { reply, proposal, threadIds } = setup();
+    expect(
+      applyDiscussion(
+        proposal,
+        {
+          answer: "Answered both",
+          replies: [],
+          conversationReplies: [
+            {
+              context: "Why now?",
+              body: "Because of the outage",
+              outcome: "ANSWERED",
+              guidelineIds: [],
+            },
+            {
+              context: "Add docs",
+              body: "Done",
+              outcome: "FIXED",
+              guidelineIds: [],
+            },
+          ],
+          commitMessage: null,
+        },
+        threadIds,
+      ).proposal.replies,
+    ).toEqual([
+      proposal.replies[0],
+      proposal.replies[1],
+      {
+        ...reply(null, "Because of the outage", "ANSWERED"),
+        context: "Why now?",
+      },
+      { ...reply(null, "Done", "FIXED"), context: "Add docs" },
+    ]);
+  });
+
+  it("posts no reply in the conversation when Claude returns none for it", () => {
+    const { proposal, threadIds } = setup();
+    expect(
+      applyDiscussion(
+        proposal,
+        {
+          answer: "Fine, no reply",
+          replies: [],
+          conversationReplies: [],
+          commitMessage: null,
+        },
+        threadIds,
+      ).proposal.replies,
+    ).toEqual([proposal.replies[0], proposal.replies[1]]);
   });
 });
 

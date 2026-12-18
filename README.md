@@ -11,7 +11,7 @@ A local butler for your pull requests. Majordome watches GitHub and Linear, runs
 
 On your PRs, each comment is tagged with what Claude did about it (fixed, answered, dismissed, or no reply), with an overview of them all above the threads; a dismissed thread is set to be resolved along with the reply.
 
-In the web app you can edit every reply, comment and message before approving, discard hunks of the changes to your PR, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), discuss a review thread or a hunk of the changes with Claude (in that same session: it answers, and can change the code, its replies and the commit message), or dismiss.
+In the web app you can edit every reply, comment and message before approving, discard hunks of the changes to your PR, open the worktree in your editor to tweak the code, ask Claude to revise with feedback (it resumes the same session), discuss a review thread, a comment in the conversation or a hunk of the changes with Claude (in that same session: it answers, and can change the code, its replies and the commit message), or dismiss.
 
 The item you open shows beside the inbox list. `j`/`k` move between items, `e` twice dismisses a proposal, `o` opens the PR or issue, and `Esc` closes the item or leaves a text field. Approving or dismissing moves on to the next item that needs your review.
 

@@ -14,6 +14,7 @@ import {
   lastReview,
   pendingComments,
   pendingThreads,
+  type Comment,
   type PullSnapshot,
 } from "../github/pulls";
 import type { IssueSnapshot } from "../linear/client";
@@ -301,7 +302,13 @@ export const OUTPUT_SCHEMAS: Record<WorkItemKind, Schema> = {
 export const DISCUSSION_SCHEMA: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["answer", "replies", "commitMessage", "rules"],
+  required: [
+    "answer",
+    "replies",
+    "conversationReplies",
+    "commitMessage",
+    "rules",
+  ],
   properties: {
     rules,
     answer: {
@@ -321,6 +328,22 @@ export const DISCUSSION_SCHEMA: Schema = {
             type: "string",
             description: "Review thread id (PRRT_...) to reply to",
           },
+        },
+      },
+    },
+    conversationReplies: {
+      type: ["array", "null"],
+      description:
+        "When the discussion changes your top-level replies in the PR conversation: all of them as they should now be posted, replacing the planned ones (empty to post none). Null keeps them as they are.",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["context", "body", "outcome", "guidelineIds"],
+        properties: {
+          context: replyFields.context,
+          body: replyFields.body,
+          outcome: replyFields.outcome,
+          guidelineIds,
         },
       },
     },
@@ -540,41 +563,65 @@ export const ruleDiscussionTask = async (
 const threadLocation = (thread: { path: string; line: number | null }) =>
   `${thread.path}${thread.line ? `:${thread.line}` : ""}`;
 
+const pullComment = (comment: Comment) =>
+  `\n@${comment.author} (${comment.createdAt}):\n${quote(comment.body)}`;
+
+/** What the user's message in a discussion about their PR is about */
+const discussionSubject = (pull: PullSnapshot, run: Run) => {
+  if (run.threadId) {
+    const thread = pull.threads.find((t) => t.id === run.threadId);
+    return [
+      `The user wants to discuss review thread ${run.threadId}${thread ? ` on ${threadLocation(thread)}` : ""} with you. The thread as it is now:`,
+      ...(thread?.comments ?? []).map(pullComment),
+    ];
+  }
+  if (run.conversationCommentId) {
+    const comment = pull.comments.find(
+      (c) => c.id === run.conversationCommentId,
+    );
+    return [
+      "The user wants to discuss this comment in the PR conversation with you:",
+      ...(comment ? [pullComment(comment)] : []),
+    ];
+  }
+  if (run.hunk)
+    return [
+      `The user wants to discuss your changes to ${run.path} with you, this hunk in particular:`,
+      "```diff",
+      run.hunk.trimEnd(),
+      "```",
+    ];
+  return [
+    `The user is following up on your discussion about your changes to ${run.path}.`,
+  ];
+};
+
 /**
- * One message of the user's discussion about a review thread or about the changes to a file,
- * sent in the session that prepared the proposal
+ * One message of the user's discussion about a review thread, a conversation comment or the
+ * changes to a file, sent in the session that prepared the proposal
  */
 export const discussionTask = (item: ItemWithRepo, run: Run) => {
-  const { threads } = item.snapshot as unknown as PullSnapshot;
-  const thread = threads.find((t) => t.id === run.threadId);
-  const replies = toProposal(item.proposal).replies.flatMap((reply) => {
-    const replied = threads.find((t) => t.id === reply.threadId);
+  const pull = item.snapshot as unknown as PullSnapshot;
+  const planned = toProposal(item.proposal).replies;
+  const replies = planned.flatMap((reply) => {
+    const replied = pull.threads.find((t) => t.id === reply.threadId);
     return replied
       ? [`\n${replied.id} on ${threadLocation(replied)}:\n${quote(reply.body)}`]
       : [];
   });
+  const conversationReplies = planned
+    .filter((reply) => reply.threadId === null)
+    .map((reply) => `\nAnswering "${reply.context}":\n${quote(reply.body)}`);
   return [
-    ...(run.threadId
-      ? [
-          `The user wants to discuss review thread ${run.threadId}${thread ? ` on ${threadLocation(thread)}` : ""} with you. The thread as it is now:`,
-          ...(thread?.comments ?? []).map(
-            (c) => `\n@${c.author} (${c.createdAt}):\n${quote(c.body)}`,
-          ),
-        ]
-      : run.hunk
-        ? [
-            `The user wants to discuss your changes to ${run.path} with you, this hunk in particular:`,
-            "```diff",
-            run.hunk.trimEnd(),
-            "```",
-          ]
-        : [
-            `The user is following up on your discussion about your changes to ${run.path}.`,
-          ]),
+    ...discussionSubject(pull, run),
     "",
     replies.length
       ? `The replies to review threads that will be posted (the user may have edited yours):\n${replies.join("\n")}`
       : "No reply to a review thread is planned.",
+    "",
+    conversationReplies.length
+      ? `Your top-level replies in the PR conversation that will be posted (the user may have edited them):\n${conversationReplies.join("\n")}`
+      : "No top-level reply in the PR conversation is planned.",
     "",
     "The user's message:",
     (run.feedback ?? "").trim(),

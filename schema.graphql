@@ -120,12 +120,23 @@ type Reply {
   guidelineIds: [ID!]!
 }
 
-"A comment on one of your PRs, in a review thread or the conversation"
+"A comment in a review thread of one of your PRs"
 type PullComment {
   author: String!
   body: String!
   url: String!
   createdAt: Date!
+}
+
+"A comment in the conversation of one of your PRs"
+type ConversationComment {
+  id: ID!
+  author: String!
+  body: String!
+  url: String!
+  createdAt: Date!
+  "Your discussion with Claude about this comment, in the session behind the current proposal"
+  discussion: [DiscussionTurn!]!
 }
 
 "One message of yours in a discussion with Claude, and its answer"
@@ -260,8 +271,8 @@ type WorkItem {
   proposal: Proposal
   "Your PR's review threads waiting on you, and the ones the proposal replies to"
   threads: [ReviewThread!]!
-  "Your PR's conversation comments since you last commented"
-  newComments: [PullComment!]!
+  "Your PR's conversation comments since you last commented, and the ones you discussed with Claude in the session behind the current proposal"
+  newComments: [ConversationComment!]!
   "Uncommitted changes in the item's worktree"
   diff: [FileDiff!]!
   "The size of `diff`, cheap enough to ask for every item of a list. Null unless a proposal is ready for review"
@@ -395,6 +406,12 @@ type Mutation {
   cancelRun(id: ID!): WorkItem!
   "Sends a message about a review thread on your PR to Claude, in the session behind the proposal. Claude answers, and can change the code, its replies and the commit message."
   discuss(id: ID!, threadId: ID!, message: String!): WorkItem!
+  "Sends a message about a comment in your PR's conversation to Claude, in the session behind the proposal. Claude answers, and can change the code, its replies and the commit message."
+  discussConversationComment(
+    id: ID!
+    commentId: ID!
+    message: String!
+  ): WorkItem!
   "Sends a message about Claude's changes to a file of your PR, about one hunk (its text in the file's patch, from its @@ line on) or following up, in the session behind the proposal. Claude answers, and can change the code, its replies and the commit message."
   discussChange(
     id: ID!

@@ -290,6 +290,11 @@ export const comment = style({
 
 globalStyle(`${comment} + ${comment}`, { borderTop: theme.border.subtle });
 
+// A comment in the PR conversation with its discussion, set apart from the one before like comments in a thread
+export const conversationComment = style({
+  selectors: { "& + &": { borderTop: theme.border.subtle } },
+});
+
 export const reply = style({
   display: "flex",
   flexDirection: "column",

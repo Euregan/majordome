@@ -377,9 +377,9 @@ export const reviseRule = (item: ItemWithRepo, run: Run, proposalId: string) =>
 /**
  * Runs Claude Code on an item and stores its proposal. A run with feedback
  * resumes the previous session on the same worktree; any other run starts
- * from a clean checkout. A discussion, about a review thread, the changes to a file
- * or an inline comment of the proposed review, resumes it too, and only changes what
- * Claude returns of the proposal.
+ * from a clean checkout. A discussion, about a review thread, a conversation comment,
+ * the changes to a file or an inline comment of the proposed review, resumes it too, and
+ * only changes what Claude returns of the proposal.
  */
 export const runClaude = async (
   item: ItemWithRepo,
@@ -389,7 +389,10 @@ export const runClaude = async (
   const abort = new AbortController();
   running.set(item.id, abort);
   const discussing =
-    run.threadId !== null || run.path !== null || run.commentId !== null;
+    run.threadId !== null ||
+    run.conversationCommentId !== null ||
+    run.path !== null ||
+    run.commentId !== null;
 
   try {
     const token = await getSetting(SETTINGS.githubToken);

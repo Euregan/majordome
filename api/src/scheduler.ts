@@ -63,11 +63,13 @@ export const wakeScheduler = () => {
 };
 
 /**
- * What a discussion is about: a review thread on the user's PR, the changes to one of its files and
- * one of their hunks (none on a follow-up), or an inline comment of the review proposed for someone else's
+ * What a discussion is about: a review thread or a conversation comment on the user's PR, the changes
+ * to one of its files and one of their hunks (none on a follow-up), or an inline comment of the review
+ * proposed for someone else's
  */
 type Subject =
   | { threadId: string }
+  | { conversationCommentId: string }
   | { path: string; hunk: string | null }
   | { commentId: string };
 
@@ -87,10 +89,16 @@ const location = (
 ) => {
   if ("commentId" in subject)
     return commentLocation(item.proposal, subject.commentId);
+  const pull = item.snapshot as unknown as PullSnapshot;
+  if ("conversationCommentId" in subject) {
+    const comment = pull.comments.find(
+      (c) => c.id === subject.conversationCommentId,
+    );
+    if (!comment) throw new Error("This comment is no longer on the PR");
+    return `@${comment.author}'s comment`;
+  }
   if (!("threadId" in subject)) return subject.path;
-  const thread = (item.snapshot as unknown as PullSnapshot).threads.find(
-    (t) => t.id === subject.threadId,
-  );
+  const thread = pull.threads.find((t) => t.id === subject.threadId);
   if (!thread) throw new Error("This thread is no longer on the PR");
   return `${thread.path}${thread.line ? `:${thread.line}` : ""}`;
 };
@@ -219,6 +227,7 @@ export const startScheduler = async () => {
       status: "RUNNING",
       OR: [
         { threadId: { not: null } },
+        { conversationCommentId: { not: null } },
         { path: { not: null } },
         { commentId: { not: null } },
       ],

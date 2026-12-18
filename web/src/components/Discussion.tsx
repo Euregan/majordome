@@ -6,8 +6,8 @@ import * as ui from "../ui.css";
 import * as css from "./Discussion.css";
 
 /**
- * The user's back-and-forth with Claude about a review thread, its changes to a file, or an
- * inline comment of the review it proposes. As it answers, Claude can change what it proposed.
+ * The user's back-and-forth with Claude about a review thread or a conversation comment, its changes
+ * to a file, or an inline comment of the review it proposes. As it answers, Claude can change what it proposed.
  */
 export const Discussion = ({
   turns,

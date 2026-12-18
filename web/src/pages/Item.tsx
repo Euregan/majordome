@@ -26,6 +26,7 @@ import {
   useDiscardHunkMutation,
   useDiscussChangeMutation,
   useDiscussMutation,
+  useDiscussConversationCommentMutation,
   useDismissMutation,
   useApprovePullMutation,
   useRemoveItemMutation,
@@ -482,7 +483,16 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
           { discussion: ["id", "message", "answer", "status", "error"] },
         ],
       },
-      { newComments: ["author", "body", "url", "createdAt"] },
+      {
+        newComments: [
+          "id",
+          "author",
+          "body",
+          "url",
+          "createdAt",
+          { discussion: ["id", "message", "answer", "status", "error"] },
+        ],
+      },
       { diff: ["path", "status", "patch"] },
       { diffStat: ["files", "additions", "deletions"] },
       { pullStat: ["files", "additions", "deletions"] },
@@ -521,6 +531,9 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
   const [approve, approving, approveError] = useApproveMutation(["id"]);
   const [discardHunk] = useDiscardHunkMutation(["id"]);
   const [discuss] = useDiscussMutation(["id"]);
+  const [discussConversationComment] = useDiscussConversationCommentMutation([
+    "id",
+  ]);
   const [discussChange] = useDiscussChangeMutation(["id"]);
   const [discussComment] = useDiscussCommentMutation(["id"]);
   const [explainRemoval] = useExplainRemovalMutation(["id"]);
@@ -677,6 +690,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
     )?.turns ?? [];
   const turns = [
     ...item.threads.flatMap((thread) => thread.discussion),
+    ...item.newComments.flatMap((comment) => comment.discussion),
     ...item.changeDiscussions.flatMap((discussion) => discussion.turns),
     ...(draft?.reviewComments ?? []).flatMap((comment) =>
       commentTurns(comment.id),
@@ -1131,9 +1145,25 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
                     <div className={`${css.threadHeader} ${ui.subtle}`}>
                       PR conversation
                     </div>
-                    {item.newComments.length > 0 && (
-                      <PullComments comments={item.newComments} />
-                    )}
+                    {item.newComments.map((comment) => (
+                      <div key={comment.id} className={css.conversationComment}>
+                        <PullComments comments={[comment]} />
+                        <Discussion
+                          turns={comment.discussion}
+                          disabled={!canEdit || saving || discarding}
+                          after={rulesAfter}
+                          onSend={async (message) => {
+                            // Claude reads the replies as saved, and its changes replace the draft
+                            if (dirty) await save();
+                            await discussConversationComment({
+                              id,
+                              commentId: comment.id,
+                              message,
+                            });
+                          }}
+                        />
+                      </div>
+                    ))}
                     {otherReplies.map((index) => (
                       <div key={index} className={css.reply}>
                         <span className={ui.row}>

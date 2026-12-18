@@ -114,7 +114,8 @@ export const proposalFromClaude = (output: unknown) => {
 
 /**
  * Claude's output in a discussion: its answer, and the proposal with the replies to the
- * threads it answered again and the commit message replaced
+ * threads it answered again, its replies in the conversation when it rewrote them, and the
+ * commit message replaced
  */
 export const applyDiscussion = (
   proposal: Proposal,
@@ -126,23 +127,30 @@ export const applyDiscussion = (
   const replies = proposalFromClaude({ replies: value.replies }).replies.filter(
     (reply) => reply.threadId !== null && threadIds.includes(reply.threadId),
   );
+  // Replies in the conversation have no thread to tell them apart: Claude returns all of them, or null to keep them
+  const conversation = Array.isArray(value.conversationReplies)
+    ? proposalFromClaude({ replies: value.conversationReplies }).replies
+    : null;
   return {
     answer: string(value.answer) ?? "",
     proposal: {
       ...proposal,
       commitMessage: string(value.commitMessage) ?? proposal.commitMessage,
       replies: [
-        ...proposal.replies.map(
-          (current) =>
-            replies.find((reply) => reply.threadId === current.threadId) ??
-            current,
-        ),
+        ...proposal.replies
+          .filter((current) => current.threadId !== null || !conversation)
+          .map(
+            (current) =>
+              replies.find((reply) => reply.threadId === current.threadId) ??
+              current,
+          ),
         ...replies.filter(
           (reply) =>
             !proposal.replies.some(
               (current) => current.threadId === reply.threadId,
             ),
         ),
+        ...(conversation ?? []),
       ],
     },
   };
