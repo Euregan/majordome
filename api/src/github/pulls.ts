@@ -56,6 +56,10 @@ export type PullSnapshot = {
   updatedAt: string;
   // The PR against its base branch, as GitHub counts it. Missing from snapshots stored before it was recorded
   size?: { files: number; additions: number; deletions: number };
+  // How many people and teams are asked to review and haven't yet. Bots don't count: their reviews
+  // can't approve. A count rather than names, which take the read:org scope for teams. Missing from
+  // snapshots stored before it was recorded
+  reviewRequests?: number;
   // The PullSummary version this snapshot was fetched at: a different one means refetch
   version: string;
   threads: Array<Thread>;
@@ -77,6 +81,10 @@ const PULL_FIELDS = `
   number title url body isDraft state headRefName baseRefName headRefOid mergeable mergeStateStatus reviewDecision updatedAt additions deletions changedFiles
   author { login __typename }
   repository { owner { login } name }
+  reviewRequests(first: 20) {
+    totalCount
+    nodes { requestedReviewer { __typename } }
+  }
   reviewThreads(first: 100) {
     nodes {
       id isResolved isOutdated path line
@@ -129,6 +137,14 @@ type RawPull = {
   changedFiles: number;
   author: Author;
   repository: { owner: { login: string }; name: string };
+  reviewRequests: {
+    totalCount: number;
+    nodes: Array<{
+      requestedReviewer: {
+        __typename: "User" | "Team" | "Bot" | "Mannequin";
+      } | null;
+    }>;
+  };
   reviewThreads: {
     nodes: Array<{
       id: string;
@@ -211,6 +227,11 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
     deletions: pull.deletions,
   },
   version: versionOf(pull),
+  reviewRequests: pull.reviewRequests.nodes.filter(
+    ({ requestedReviewer }) =>
+      requestedReviewer?.__typename === "User" ||
+      requestedReviewer?.__typename === "Team",
+  ).length,
   threads: pull.reviewThreads.nodes.map((t) => ({
     id: t.id,
     isResolved: t.isResolved,
@@ -264,6 +285,7 @@ const toSnapshot = (pull: RawPull): PullSnapshot => ({
 const SUMMARY_FIELDS = `
   number updatedAt headRefOid mergeable mergeStateStatus reviewDecision isDraft state
   repository { owner { login } name }
+  reviewRequests { totalCount }
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 1) { ${CHECK_COUNTS} } } } } }
 `;
 
@@ -277,6 +299,7 @@ type RawSummary = {
   isDraft: boolean;
   state: string;
   repository: { owner: { login: string }; name: string };
+  reviewRequests: { totalCount: number };
   commits: {
     nodes: Array<{
       commit: { statusCheckRollup: { contexts: CheckCounts } | null };
@@ -296,12 +319,13 @@ export type PullSummary = {
 };
 
 // Bumped when PullSnapshot gains fields, so stored snapshots are fetched again
-const SNAPSHOT_SHAPE = 4;
+const SNAPSHOT_SHAPE = 5;
 
 /**
  * updatedAt covers pushes, comments and reviews, but not CI finishing. The checks count
  * by state rather than by the rollup's overall state, which stays FAILURE once one check
- * failed and so misses the others finishing.
+ * failed and so misses the others finishing. The review requests count makes asking for
+ * a review show at the next poll.
  */
 export const versionOf = (
   pull: Omit<
@@ -315,6 +339,7 @@ export const versionOf = (
     updatedAt: pull.updatedAt,
     head: pull.headRefOid,
     reviewDecision: pull.reviewDecision,
+    reviewRequests: pull.reviewRequests.totalCount,
     isDraft: pull.isDraft,
     state: pull.state,
     checks: counts
@@ -545,6 +570,11 @@ export const approvers = (pull: PullSnapshot) => {
 
 const PASSED = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
+const checksPassed = (pull: PullSnapshot, ignoredChecks: Array<string>) =>
+  pull.checks.every(
+    (c) => PASSED.has(c.state) || ignoredChecks.includes(c.name),
+  );
+
 /**
  * The user's PR can be merged right now: GitHub says UNSTABLE rather than CLEAN when a
  * check that isn't required fails, which doesn't matter when the user ignores that check
@@ -553,9 +583,22 @@ export const canMerge = (pull: PullSnapshot, ignoredChecks: Array<string>) =>
   !pull.isDraft &&
   (pull.mergeStateStatus === "CLEAN" ||
     (pull.mergeStateStatus === "UNSTABLE" &&
-      pull.checks.every(
-        (c) => PASSED.has(c.state) || ignoredChecks.includes(c.name),
-      )));
+      checksPassed(pull, ignoredChecks)));
+
+/**
+ * The user's PR would be ready to merge but for an approving review, and nobody is asked
+ * for one: green, conflict-free, and no review request pending (bots' don't count)
+ */
+export const needsReviewer = (
+  pull: PullSnapshot,
+  ignoredChecks: Array<string>,
+) =>
+  !pull.isDraft &&
+  pull.reviewDecision === "REVIEW_REQUIRED" &&
+  pull.mergeStateStatus === "BLOCKED" &&
+  pull.mergeable === "MERGEABLE" &&
+  pull.reviewRequests === 0 &&
+  checksPassed(pull, ignoredChecks);
 
 // A check run that isn't completed is PENDING; a status context is EXPECTED until it reports
 const UNFINISHED = new Set(["PENDING", "EXPECTED"]);

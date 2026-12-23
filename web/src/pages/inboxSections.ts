@@ -5,6 +5,7 @@ import {
   GitMerge,
   Hourglass,
   Sparkles,
+  UserPlus,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -13,7 +14,14 @@ import { displayStatus, type DisplayStatus } from "../labels";
 
 export type Section = {
   id:
-    "merge" | "review" | "progress" | "approval" | "ci" | "watching" | "closed";
+    | "merge"
+    | "reviewer"
+    | "review"
+    | "progress"
+    | "approval"
+    | "ci"
+    | "watching"
+    | "closed";
   title: string;
   icon: LucideIcon;
   statuses: ReadonlyArray<DisplayStatus>;
@@ -31,6 +39,13 @@ export const SECTIONS: Array<Section> = [
     icon: GitMerge,
     statuses: ["WATCHING", "DISMISSED", "DONE"],
     mergeable: true,
+  },
+  {
+    id: "reviewer",
+    title: "Needs a reviewer",
+    icon: UserPlus,
+    statuses: ["NO_REVIEWER"],
+    implied: "NO_REVIEWER",
   },
   {
     id: "review",

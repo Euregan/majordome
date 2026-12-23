@@ -410,6 +410,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       "branch",
       "baseBranch",
       "canMerge",
+      "needsReviewer",
       "ciRunning",
       "reviewDecision",
       "approvedBy",

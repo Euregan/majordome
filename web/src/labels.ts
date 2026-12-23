@@ -30,6 +30,8 @@ export const STATUS_LABELS = {
   CLOSED: "Closed",
   // Display only: one of your PRs with nothing for Claude to do, waiting on its CI
   CI_RUNNING: "CI running",
+  // Display only: one of your PRs that only lacks an approval, with nobody asked to review it
+  NO_REVIEWER: "No reviewer",
   // Display only: one of your PRs with nothing for Claude to do, waiting on reviewers
   WAITING_APPROVAL: "Waiting for approval",
 } as const;
@@ -47,6 +49,7 @@ export const STATUS_COLORS: Record<keyof typeof STATUS_LABELS, string> = {
   DISMISSED: theme.color.foreground.subtle,
   CLOSED: theme.color.foreground.subtle,
   CI_RUNNING: theme.color.foreground.active,
+  NO_REVIEWER: theme.color.foreground.warning,
   WAITING_APPROVAL: theme.color.foreground.warning,
 };
 
@@ -55,14 +58,19 @@ export type DisplayStatus = keyof typeof STATUS_LABELS;
 /**
  * The workflow status, except your idle PRs whose CI is still running, and those GitHub says
  * still need an approving review. Reviewers tend to wait for CI, so running CI comes first.
+ * Those nobody is asked to review wait on the user to pick a reviewer.
  * An idle PR with changes requested has nothing left for Claude to do: it's waiting on the
  * reviewer to approve the new commits.
  */
 export const displayStatus = (item: {
   kind: keyof typeof KIND_LABELS;
-  status: Exclude<DisplayStatus, "CI_RUNNING" | "WAITING_APPROVAL">;
+  status: Exclude<
+    DisplayStatus,
+    "CI_RUNNING" | "NO_REVIEWER" | "WAITING_APPROVAL"
+  >;
   reviewDecision: string | null;
   canMerge: boolean;
+  needsReviewer: boolean;
   ciRunning: boolean;
 }): DisplayStatus => {
   if (
@@ -72,6 +80,7 @@ export const displayStatus = (item: {
   )
     return item.status;
   if (item.ciRunning) return "CI_RUNNING";
+  if (item.needsReviewer) return "NO_REVIEWER";
   if (
     item.reviewDecision === "REVIEW_REQUIRED" ||
     item.reviewDecision === "CHANGES_REQUESTED"

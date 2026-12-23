@@ -257,6 +257,8 @@ type WorkItem {
   author: String
   "Your PR is approved, green and conflict-free: GitHub would let you merge it now"
   canMerge: Boolean!
+  "Your PR is green and conflict-free and only lacks an approving review, but nobody is asked to review it (a bot doesn't count)"
+  needsReviewer: Boolean!
   "Your PR has CI checks still running, besides the ignored ones"
   ciRunning: Boolean!
   "APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when no review is required"

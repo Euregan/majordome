@@ -71,6 +71,7 @@ const InboxSummary = ({ onInbox }: { onInbox: boolean }) => {
     "status",
     "reviewDecision",
     "canMerge",
+    "needsReviewer",
     "ciRunning",
   ]);
   return (

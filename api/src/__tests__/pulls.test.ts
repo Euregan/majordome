@@ -6,6 +6,7 @@ import {
   canMerge,
   ciRunning,
   lastReview,
+  needsReviewer,
   type PullSnapshot,
   versionOf,
 } from "../github/pulls";
@@ -209,6 +210,40 @@ describe("canMerge", () => {
   });
 });
 
+describe("needsReviewer", () => {
+  const checks = [
+    { name: "test", state: "SUCCESS", url: null, jobId: 1 },
+    { name: "pii-check", state: "FAILURE", url: null, jobId: 2 },
+  ];
+  const unreviewed = pull({
+    mergeStateStatus: "BLOCKED",
+    reviewDecision: "REVIEW_REQUIRED",
+    reviewRequests: 0,
+    checks,
+  });
+
+  it("is a green, conflict-free PR missing an approval, with no review requested", () => {
+    expect(needsReviewer(unreviewed, ["pii-check"])).toBe(true);
+    expect(
+      needsReviewer({ ...unreviewed, reviewRequests: 1 }, ["pii-check"]),
+    ).toBe(false);
+  });
+
+  it("isn't a PR blocked by anything else, or stored before review requests were", () => {
+    expect(needsReviewer(unreviewed, [])).toBe(false);
+    for (const overrides of [
+      { isDraft: true },
+      { mergeable: "CONFLICTING" },
+      { mergeStateStatus: "BEHIND" },
+      { reviewDecision: "CHANGES_REQUESTED" },
+      { reviewRequests: undefined },
+    ])
+      expect(
+        needsReviewer({ ...unreviewed, ...overrides }, ["pii-check"]),
+      ).toBe(false);
+  });
+});
+
 describe("ciRunning", () => {
   it("is a PR with an unfinished check that isn't ignored", () => {
     const checks = [
@@ -230,6 +265,7 @@ describe("versionOf", () => {
     updatedAt: "2026-11-30T10:00:00Z",
     headRefOid: "abc",
     reviewDecision: null,
+    reviewRequests: { totalCount: 0 },
     isDraft: false,
     state: "OPEN",
     commits: {

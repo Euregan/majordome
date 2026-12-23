@@ -241,6 +241,7 @@ const useInboxItems = (all: boolean) =>
       "error",
       "activityAt",
       "canMerge",
+      "needsReviewer",
       "ciRunning",
       "reviewDecision",
       "approvedBy",

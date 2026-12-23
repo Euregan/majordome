@@ -26,6 +26,7 @@ import {
   canMerge,
   ciRunning,
   lastReview,
+  needsReviewer,
   pendingComments,
   pendingThreads,
   type Comment,
@@ -196,6 +197,13 @@ const { listener, subscriptionServer } = server()({
       return (
         item.kind === "AUTHORED_PR" &&
         canMerge(snapshot, item.repository.ignoredChecks)
+      );
+    },
+    needsReviewer: (item) => {
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      return (
+        item.kind === "AUTHORED_PR" &&
+        needsReviewer(snapshot, item.repository.ignoredChecks)
       );
     },
     ciRunning: (item) => {
