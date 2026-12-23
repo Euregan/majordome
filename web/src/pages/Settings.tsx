@@ -1,17 +1,22 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  useAddGithubTeamMutation,
   useAddRepositoryMutation,
+  useAvailableGithubTeamsQuery,
   useAvailableRepositoriesQuery,
   useConnectGithubMutation,
   useConnectionsQuery,
   useConnectLinearMutation,
   useDisconnectMutation,
+  useGithubTeamsQuery,
   useLinearTeamsQuery,
+  useRemoveGithubTeamMutation,
   useRemoveRepositoryMutation,
   useRepositoriesQuery,
   useSettingQuery,
   useSetSettingMutation,
   useSyncLinearTeamsMutation,
+  useUpdateGithubTeamMutation,
   useUpdateLinearTeamMutation,
   useUpdateRepositoryMutation,
 } from "../api";
@@ -65,7 +70,7 @@ const Github = () => {
         <form className={ui.stack} onSubmit={submit}>
           <p className={ui.subtle}>
             <a
-              href="https://github.com/settings/tokens/new?scopes=repo,user:email&description=Majordome"
+              href="https://github.com/settings/tokens/new?scopes=repo,user:email,read:org&description=Majordome"
               target="_blank"
               rel="noreferrer"
             >
@@ -73,10 +78,12 @@ const Github = () => {
             </a>{" "}
             (opens with the right scopes ticked). A personal access token:
             classic with the <code>repo</code> scope (and{" "}
-            <code>user:email</code> to find your commit email), or fine-grained
-            with read/write on pull requests and read on contents, checks and
-            actions, for the repositories below. Git itself goes over SSH, with
-            the keys of the ssh-agent Majordome was started from.
+            <code>user:email</code> to find your commit email,{" "}
+            <code>read:org</code> to watch teams), or fine-grained with
+            read/write on pull requests and read on contents, checks and
+            actions, for the repositories below, and read on the organization's
+            members to watch teams. Git itself goes over SSH, with the keys of
+            the ssh-agent Majordome was started from.
           </p>
           <div className={ui.row}>
             <input
@@ -260,6 +267,107 @@ const Repositories = () => {
           })()}
         </div>
       )}
+      {addError && <p className={ui.error}>{addError.message}</p>}
+    </section>
+  );
+};
+
+const GithubTeams = () => {
+  const [, , connections] = useConnectionsQuery([{ github: ["login"] }]);
+  const [, error, teams, refetch] = useGithubTeamsQuery(
+    ["id", "organization", "slug", "name", "enabled"],
+    { fetchPolicy: "cache-and-network" },
+  );
+  const [search, setSearch] = useState("");
+  const [, availableError, available] = useAvailableGithubTeamsQuery(
+    { search },
+    { skip: !connections?.github },
+  );
+  const [add, adding, addError] = useAddGithubTeamMutation(
+    ["id"],
+    [async () => refetch()],
+  );
+  const [update] = useUpdateGithubTeamMutation(["id"], [async () => refetch()]);
+  const [remove] = useRemoveGithubTeamMutation([async () => refetch()]);
+
+  if (!connections?.github) return null;
+  const watched = new Set(
+    (teams ?? []).map((t) => `${t.organization}/${t.slug}`.toLowerCase()),
+  );
+  const matches = (available ?? [])
+    .filter((name) => !watched.has(name.toLowerCase()))
+    .slice(0, 15);
+  const typed = search.trim();
+  const showTyped =
+    typed.includes("/") &&
+    !matches.includes(typed) &&
+    !watched.has(typed.toLowerCase());
+
+  return (
+    <section className={ui.card}>
+      <h2>GitHub teams</h2>
+      <p className={ui.subtle}>
+        Claude also reviews PRs in your repositories that ask one of these
+        teams, or one of its members, for a review, as it does those that ask
+        you. Members count because GitHub's review assignment swaps a team for
+        some of its members. Takes the <code>read:org</code> scope on your
+        token.
+      </p>
+      {error && <p className={ui.error}>{error.message}</p>}
+      {teams?.map((team) => (
+        <div key={team.id} className={ui.spread}>
+          <label className={ui.row}>
+            <input
+              type="checkbox"
+              checked={team.enabled}
+              onChange={(e) =>
+                update({ id: team.id, enabled: e.target.checked }).catch(
+                  () => undefined,
+                )
+              }
+            />
+            <strong>
+              {team.organization}/{team.slug}
+            </strong>
+            <span className={ui.subtle}>{team.name}</span>
+          </label>
+          <button
+            onClick={() => remove({ id: team.id }).catch(() => undefined)}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <div className={ui.stack}>
+        <input
+          placeholder="Search your teams, or type org/team"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {[...(showTyped ? [typed] : []), ...matches].map((name) => (
+          <div key={name} className={ui.spread}>
+            <span className={ui.mono}>{name}</span>
+            <button
+              disabled={adding}
+              onClick={() =>
+                add({ fullName: name })
+                  .then(() => setSearch(""))
+                  .catch(() => undefined)
+              }
+            >
+              Add
+            </button>
+          </div>
+        ))}
+        {availableError ? (
+          <p className={ui.subtle}>{availableError.message}</p>
+        ) : !available ? (
+          <p className={ui.subtle}>Loading your teams…</p>
+        ) : (
+          matches.length === 0 &&
+          !showTyped && <p className={ui.subtle}>No match.</p>
+        )}
+      </div>
       {addError && <p className={ui.error}>{addError.message}</p>}
     </section>
   );
@@ -477,6 +585,7 @@ export const Settings = () => (
     <h1>Settings</h1>
     <Github />
     <Repositories />
+    <GithubTeams />
     <Linear />
     <Claude />
   </div>

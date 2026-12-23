@@ -464,6 +464,178 @@ export const fetchReviewPulls = async (
   ];
 };
 
+type RequestedReviewer =
+  | { __typename: "User"; login: string }
+  | { __typename: "Team"; combinedSlug: string }
+  | { __typename: "Bot" | "Mannequin" };
+
+/**
+ * Who among `teams` (org/slug) and `members` (logins) a PR's pending review requests ask,
+ * named as GitHub does: teams as org/slug, members by login
+ */
+export const teamRequests = (
+  requested: Array<RequestedReviewer | null>,
+  teams: Array<string>,
+  members: Array<string>,
+) => {
+  const watchedTeams = new Set(teams.map((t) => t.toLowerCase()));
+  const watchedMembers = new Set(members.map((m) => m.toLowerCase()));
+  return requested.flatMap((reviewer) =>
+    reviewer?.__typename === "Team" &&
+    watchedTeams.has(reviewer.combinedSlug.toLowerCase())
+      ? [reviewer.combinedSlug]
+      : reviewer?.__typename === "User" &&
+          watchedMembers.has(reviewer.login.toLowerCase())
+        ? [reviewer.login]
+        : [],
+  );
+};
+
+// Who each PR asks, and nothing else: the summary's CI counts cost GitHub seconds a page, so a
+// summary is only fetched for the PRs that ask a watched team. Teams' names take read:org.
+const REQUESTED_FIELDS = `
+  number repository { owner { login } name }
+  reviewRequests(first: 50) {
+    nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } }
+  }
+`;
+
+type RawRequestedPull = {
+  number: number;
+  repository: { owner: { login: string }; name: string };
+  reviewRequests: {
+    nodes: Array<{ requestedReviewer: RequestedReviewer | null }>;
+  };
+};
+
+/** Several PRs' summaries, 20 to a query */
+const fetchPullSummaries = async (
+  token: string,
+  pulls: Array<{ owner: string; repo: string; number: number }>,
+) => {
+  const summaries: Array<PullSummary | null> = [];
+  for (let i = 0; i < pulls.length; i += 20) {
+    const batch = pulls.slice(i, i + 20);
+    const data = await graphql<
+      Record<string, { pullRequest: RawSummary | null } | null>
+    >(
+      token,
+      `query { ${batch
+        .map(
+          (pull, j) =>
+            `p${j}: repository(owner: ${JSON.stringify(pull.owner)}, name: ${JSON.stringify(pull.repo)}) { pullRequest(number: ${pull.number}) { ${SUMMARY_FIELDS} } }`,
+        )
+        .join("\n")} }`,
+    );
+    summaries.push(
+      ...batch.map((_, j) => {
+        const pull = data[`p${j}`]?.pullRequest;
+        return pull ? toSummary(pull) : null;
+      }),
+    );
+  }
+  return summaries;
+};
+
+/**
+ * Other people's open PRs whose review is asked of one of `teams` (org/slug) or `members`
+ * (logins), with who of them is asked. Members count because GitHub's code review assignment
+ * replaces a team's request by some of its members'. GitHub search would also match a member
+ * through any other team of theirs, so this lists the repositories' open PRs and reads their
+ * requests instead.
+ */
+export const fetchTeamReviewPulls = async (
+  token: string,
+  repos: Array<{ owner: string; name: string }>,
+  teams: Array<string>,
+  members: Array<string>,
+) => {
+  const matches: Array<{
+    owner: string;
+    repo: string;
+    number: number;
+    requestedFrom: Array<string>;
+  }> = [];
+  for (let i = 0; i < repos.length; i += 10) {
+    const query = `is:pr is:open archived:false -author:@me ${repoQualifiers(repos.slice(i, i + 10))}`;
+    let after: string | null = null;
+    do {
+      const data: {
+        search: {
+          pageInfo: { hasNextPage: boolean; endCursor: string | null };
+          nodes: Array<RawRequestedPull | Record<string, never>>;
+        };
+      } = await graphql(
+        token,
+        `query($q: String!, $after: String) {
+          search(query: $q, type: ISSUE, first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes { ... on PullRequest { ${REQUESTED_FIELDS} } }
+          }
+        }`,
+        { q: query, after },
+      );
+      for (const pull of data.search.nodes.filter(
+        (n): n is RawRequestedPull => "number" in n,
+      )) {
+        const requestedFrom = teamRequests(
+          pull.reviewRequests.nodes.map((n) => n.requestedReviewer),
+          teams,
+          members,
+        );
+        if (requestedFrom.length)
+          matches.push({
+            owner: pull.repository.owner.login,
+            repo: pull.repository.name,
+            number: pull.number,
+            requestedFrom,
+          });
+      }
+      after = data.search.pageInfo.hasNextPage
+        ? data.search.pageInfo.endCursor
+        : null;
+    } while (after);
+  }
+  const summaries = await fetchPullSummaries(token, matches);
+  // A PR gone between the two queries is left out, as if it had been closed
+  return matches.flatMap(({ requestedFrom }, i) => {
+    const pull = summaries[i];
+    return pull ? [{ pull, requestedFrom }] : [];
+  });
+};
+
+const pullKey = (pull: PullSummary) =>
+  `${pull.owner}/${pull.repo}#${pull.number}`.toLowerCase();
+
+/**
+ * The review requests to observe, with who of the watched teams each asks: the user's own
+ * (requested, or reviewed already) come first, as a PR that asks the user is theirs to review
+ * whoever else it asks. A PR the user reviewed stays quiet when first seen, team or not.
+ */
+export const withTeamRequests = (
+  own: Array<{ pull: PullSummary; requested: boolean }>,
+  team: Array<{ pull: PullSummary; requestedFrom: Array<string> }>,
+) => {
+  const teamRequests = new Map(
+    team.map(({ pull, requestedFrom }) => [pullKey(pull), requestedFrom]),
+  );
+  const ownKeys = new Set(own.map(({ pull }) => pullKey(pull)));
+  return [
+    ...own.map(({ pull, requested }) => ({
+      pull,
+      requested,
+      requestedFrom: requested ? [] : (teamRequests.get(pullKey(pull)) ?? []),
+    })),
+    ...team
+      .filter(({ pull }) => !ownKeys.has(pullKey(pull)))
+      .map(({ pull, requestedFrom }) => ({
+        pull,
+        requested: true,
+        requestedFrom,
+      })),
+  ];
+};
+
 const FAILED = new Set([
   "FAILURE",
   "ERROR",

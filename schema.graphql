@@ -60,6 +60,16 @@ type Repository {
   ignoredChecks: [String!]!
 }
 
+"A GitHub team whose review requests are watched: someone else's PR in a watched repository that asks the team, or one of its members, for a review is reviewed like one that asks you"
+type GithubTeam {
+  id: ID!
+  "The organization's login"
+  organization: String!
+  slug: String!
+  name: String!
+  enabled: Boolean!
+}
+
 type LinearTeam {
   id: ID!
   key: String!
@@ -267,6 +277,8 @@ type WorkItem {
   approvedBy: [String!]!
   "Your latest review of someone else's PR: APPROVED, CHANGES_REQUESTED or COMMENTED; null when you haven't reviewed it"
   myReview: String
+  "A review request found through the GitHub teams you watch rather than one asking you: who of them is asked, teams as org/slug and members by login. Empty when you are asked, or reviewed it"
+  requestedFrom: [String!]!
   reasons: [String!]!
   "There was new activity on GitHub or Linear after you started on the proposal, so Claude did not re-run"
   outdated: Boolean!
@@ -340,6 +352,9 @@ type Query {
   repositories: [Repository!]!
   "Repositories the GitHub token can access, to pick from"
   availableRepositories(search: String): [String!]!
+  githubTeams: [GithubTeam!]!
+  "The GitHub teams you are a member of (org/slug), to pick from. Takes the read:org scope"
+  availableGithubTeams(search: String): [String!]!
   linearTeams: [LinearTeam!]!
   guidelines: [Guideline!]!
   "The rules Claude proposes from your feedback on any item, until you save or dismiss them"
@@ -373,6 +388,12 @@ type Mutation {
     ignoredChecks: [String!]
   ): Repository!
   removeRepository(id: ID!): Boolean!
+
+  "Watches a GitHub team's review requests: org/slug, @org/slug or the team's URL. Takes the read:org scope"
+  addGithubTeam(fullName: String!): GithubTeam!
+  updateGithubTeam(id: ID!, enabled: Boolean!): GithubTeam!
+  "Stops watching a GitHub team: the reviews found only through it close at the next poll"
+  removeGithubTeam(id: ID!): Boolean!
 
   "Fetches the teams of the connected Linear workspace"
   syncLinearTeams: [LinearTeam!]!

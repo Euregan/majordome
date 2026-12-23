@@ -247,6 +247,7 @@ const useInboxItems = (all: boolean) =>
       "approvedBy",
       "myReview",
       "author",
+      "requestedFrom",
       { repository: ["owner", "name"] },
       {
         proposal: [
@@ -338,6 +339,8 @@ const Row = ({
         {item.kind === "TRIAGE_ISSUE"
           ? ` · ${item.identifier}, no PR yet`
           : ` #${item.number}`}
+        {item.requestedFrom.length > 0 &&
+          ` · for ${item.requestedFrom.map((who) => `@${who}`).join(", ")}`}
         {item.pullStat && (
           <span title={plural(item.pullStat.files, "file", "files")}>
             {" · "}

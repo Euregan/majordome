@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { db } from "./database";
 import { Prisma, type Repository, type WorkItemKind } from "./generated/prisma";
 import { removeWorktree, worktreeHash } from "./git";
-import { getRepository } from "./github/client";
+import { getRepository, listTeamMembers } from "./github/client";
 import {
   analyzeAuthored,
   analyzeReview,
@@ -10,6 +10,8 @@ import {
   fetchPull,
   fetchPullSummary,
   fetchReviewPulls,
+  fetchTeamReviewPulls,
+  withTeamRequests,
   type PullSnapshot,
   type PullSummary,
 } from "./github/pulls";
@@ -38,6 +40,8 @@ type Observation = Seen & {
   actionable: boolean;
   fingerprint: string;
   reasons: Array<string>;
+  // Review requests only: who of the watched GitHub teams is asked. Left as it is when undefined
+  requestedFrom?: Array<string>;
   // Only set when the user adds the item: the watcher never clears it
   manual?: boolean;
   // Listed without a run when first seen; only a later change queues one
@@ -135,6 +139,7 @@ const observe = async (o: Observation) => {
     baseBranch: o.baseBranch,
     headSha: o.headSha,
     snapshot: o.snapshot as unknown as Prisma.InputJsonValue,
+    requestedFrom: o.requestedFrom,
   };
   const existing = await db.workItem.findUnique({ where });
 
@@ -249,7 +254,7 @@ const closeMissing = async (
   kind: WorkItemKind,
   repositoryIds: Array<string>,
   seen: Array<Seen>,
-  keep?: (item: WorkItem) => Promise<boolean>,
+  keep?: (item: WorkItem & { repository: Repository }) => Promise<boolean>,
 ) => {
   const seenIds = new Set(
     seen
@@ -344,15 +349,63 @@ const repoFor = (repos: Array<Repository>, owner: string, name: string) =>
       r.name.toLowerCase() === name.toLowerCase(),
   );
 
+/** Other people's PRs asking a watched GitHub team or one of its members for a review */
+const fetchTeamPulls = async (
+  token: string,
+  repos: Array<Repository>,
+  login: string,
+) => {
+  const teams = await db.githubTeam.findMany({ where: { enabled: true } });
+  if (teams.length === 0) return [];
+  const members = await Promise.all(
+    teams.map((t) => listTeamMembers(token, t.organization, t.slug)),
+  );
+  return fetchTeamReviewPulls(
+    token,
+    repos,
+    teams.map((t) => `${t.organization}/${t.slug}`),
+    // Asking the user is a request of their own, which review-requested:@me finds
+    members.flat().filter((m) => m.toLowerCase() !== login.toLowerCase()),
+  );
+};
+
+/**
+ * A review Claude prepared on a team's request, and the user started on: it outlasts the request
+ * (the teammate reviewed, or was unassigned) until the user submits or dismisses it, or the PR closes
+ */
+const startedTeamReview = async (
+  token: string,
+  item: WorkItem & { repository: Repository },
+) =>
+  item.status === "READY" &&
+  proposalStarted(reviewMarks(item.proposal), await worktreeHash(item.id)) &&
+  (
+    await fetchPullSummary(
+      token,
+      item.repository.owner,
+      item.repository.name,
+      Number(item.externalId),
+    )
+  ).state === "OPEN";
+
 const pollGithub = async (repos: Array<Repository>) => {
   const token = await getSetting(SETTINGS.githubToken);
   const login = await getSetting(SETTINGS.githubLogin);
   if (!token || !login || repos.length === 0) return false;
 
-  const [authored, reviews] = await Promise.all([
+  const [authored, own, team] = await Promise.all([
     fetchAuthoredPulls(token, repos),
     fetchReviewPulls(token, repos),
+    // A team gone or a token without read:org mustn't keep the user's own PRs from being polled
+    fetchTeamPulls(token, repos, login).catch(
+      (error: unknown) =>
+        new Error(
+          `Watching GitHub teams: ${error instanceof Error ? error.message : error}`,
+        ),
+    ),
   ]);
+  const teamFailed = team instanceof Error;
+  const reviews = withTeamRequests(own, teamFailed ? [] : team);
   const pullUrl = (pull: PullSummary) =>
     `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
   const linearKey = await getSetting(SETTINGS.linearApiKey);
@@ -379,16 +432,19 @@ const pollGithub = async (repos: Array<Repository>) => {
     queued = (await observe(observation)) || queued;
   }
 
-  for (const { pull: summary, requested } of reviews) {
+  for (const { pull: summary, requested, requestedFrom } of reviews) {
     const repo = repoFor(repos, summary.owner, summary.repo);
     if (!repo || canceled.has(pullUrl(summary))) continue;
-    const observation = pullObservation(
-      "REVIEW_REQUEST",
-      repo,
-      await resolvePull(token, "REVIEW_REQUEST", repo.id, summary),
-      login,
-      reviewUrls,
-    );
+    const observation = {
+      ...pullObservation(
+        "REVIEW_REQUEST",
+        repo,
+        await resolvePull(token, "REVIEW_REQUEST", repo.id, summary),
+        login,
+        reviewUrls,
+      ),
+      requestedFrom,
+    };
     seen.push(observation);
     queued =
       (await observe(
@@ -405,7 +461,20 @@ const pollGithub = async (repos: Array<Repository>) => {
 
   const repoIds = repos.map((r) => r.id);
   await closeMissing("AUTHORED_PR", repoIds, seen);
-  await closeMissing("REVIEW_REQUEST", repoIds, seen);
+  await closeMissing(
+    "REVIEW_REQUEST",
+    repoIds,
+    seen,
+    async (item) =>
+      item.requestedFrom.length > 0 &&
+      // When the teams' requests weren't listed, the ones already found may well still be there
+      (teamFailed || (await startedTeamReview(token, item))),
+  );
+  if (teamFailed) {
+    // Thrown so the poll reports it, which loses what this poll queued
+    if (queued) wakeScheduler();
+    throw team;
+  }
   return queued;
 };
 

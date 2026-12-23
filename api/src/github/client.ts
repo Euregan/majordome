@@ -1,7 +1,7 @@
 /**
  * Minimal GitHub REST + GraphQL client, authenticated with the user's token
  * (a classic token with `repo`, or a fine-grained one with contents, pull
- * requests, checks/actions read).
+ * requests, checks/actions read). Watching GitHub teams takes read:org too.
  */
 
 const API = "https://api.github.com";
@@ -112,6 +112,87 @@ export const searchRepositories = async (
   return repos
     .map((r) => r.full_name)
     .filter((name) => !needle || name.toLowerCase().includes(needle));
+};
+
+export type Team = { organization: string; slug: string; name: string };
+
+type RawTeam = { slug: string; name: string; organization: { login: string } };
+
+const toTeam = (team: RawTeam): Team => ({
+  organization: team.organization.login,
+  slug: team.slug,
+  name: team.name,
+});
+
+// Teams are only visible with the read:org scope (fine-grained: the organization's Members permission)
+const READ_ORG = "the GitHub token needs the read:org scope to see teams";
+
+/** The teams the user is a member of, across their organizations */
+export const listTeams = async (token: string) => {
+  const teams = await rest<Array<RawTeam>>(
+    token,
+    "GET",
+    "/user/teams?per_page=100",
+  ).catch((error: unknown) => {
+    throw error instanceof GithubError && [403, 404].includes(error.status)
+      ? new Error(`GitHub didn't list your teams: ${READ_ORG}`)
+      : error;
+  });
+  return teams.map(toTeam);
+};
+
+export const getTeam = async (
+  token: string,
+  organization: string,
+  slug: string,
+) =>
+  toTeam(
+    await rest<RawTeam>(
+      token,
+      "GET",
+      `/orgs/${organization}/teams/${slug}`,
+    ).catch((error: unknown) => {
+      throw error instanceof GithubError && [403, 404].includes(error.status)
+        ? new Error(
+            `GitHub team ${organization}/${slug} not found (${READ_ORG})`,
+          )
+        : error;
+    }),
+  );
+
+/** The logins of a team's members, its child teams' included */
+export const listTeamMembers = async (
+  token: string,
+  organization: string,
+  slug: string,
+) => {
+  const data = await graphql<{
+    organization: {
+      team: { members: { nodes: Array<{ login: string }> } } | null;
+    } | null;
+  }>(
+    token,
+    `
+      query ($organization: String!, $slug: String!) {
+        organization(login: $organization) {
+          team(slug: $slug) {
+            members(first: 100) {
+              nodes {
+                login
+              }
+            }
+          }
+        }
+      }
+    `,
+    { organization, slug },
+  );
+  const team = data.organization?.team;
+  if (!team)
+    throw new Error(
+      `GitHub team ${organization}/${slug} not found (${READ_ORG})`,
+    );
+  return team.members.nodes.map((member) => member.login);
 };
 
 /** A GitHub Actions job's whole log (check runs' databaseId is the job id) */

@@ -687,7 +687,9 @@ export const buildTask = async (
         ? previous.commitId
         : null;
     return [
-      `@${pull.author} asked the user (@${login}) to review PR #${pull.number} "${pull.title}" in ${repo}.`,
+      item.requestedFrom.length > 0
+        ? `@${pull.author} asked ${item.requestedFrom.map((who) => `@${who}`).join(", ")} to review PR #${pull.number} "${pull.title}" in ${repo}. The user (@${login}) isn't asked, but follows the review requests of their GitHub team and reviews it too.`
+        : `@${pull.author} asked the user (@${login}) to review PR #${pull.number} "${pull.title}" in ${repo}.`,
       `The PR's description, existing review threads and checks are in ${path.join(dir, "pr.md")}.`,
       `The working directory is the PR's head (${pull.headSha}). See the changes with \`git diff origin/${pull.baseRefName}...HEAD\`.`,
       ...(previous

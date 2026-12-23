@@ -8,7 +8,9 @@ import {
   lastReview,
   needsReviewer,
   type PullSnapshot,
+  teamRequests,
   versionOf,
+  withTeamRequests,
 } from "../github/pulls";
 
 const comment = (
@@ -294,5 +296,71 @@ describe("versionOf", () => {
     expect(versionOf(running)).not.toBe(
       versionOf(summary({ FAILURE: 1, IN_PROGRESS: 0, SUCCESS: 7 })),
     );
+  });
+});
+
+describe("teamRequests", () => {
+  const user = (login: string) => ({ __typename: "User" as const, login });
+  const team = (combinedSlug: string) => ({
+    __typename: "Team" as const,
+    combinedSlug,
+  });
+
+  it("names the watched teams and members asked, as GitHub spells them", () => {
+    expect(
+      teamRequests(
+        [team("Acme/Backend"), user("Bob"), user("carol"), null],
+        ["acme/backend"],
+        ["bob"],
+      ),
+    ).toEqual(["Acme/Backend", "Bob"]);
+  });
+
+  it("ignores other teams, other people and bots", () => {
+    expect(
+      teamRequests(
+        [team("acme/frontend"), user("dave"), { __typename: "Bot" as const }],
+        ["acme/backend"],
+        ["bob"],
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("withTeamRequests", () => {
+  const summary = (number: number) => ({
+    owner: "o",
+    repo: "r",
+    number,
+    state: "OPEN",
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "BLOCKED",
+    version: "v1",
+  });
+
+  it("keeps the user's own requests theirs, and adds the teams' others", () => {
+    const merged = withTeamRequests(
+      [
+        { pull: summary(1), requested: true },
+        { pull: summary(2), requested: false },
+      ],
+      [
+        { pull: summary(1), requestedFrom: ["bob"] },
+        { pull: summary(2), requestedFrom: ["acme/backend"] },
+        { pull: summary(3), requestedFrom: ["carol"] },
+      ],
+    );
+    expect(
+      merged.map(({ pull, requested, requestedFrom }) => ({
+        number: pull.number,
+        requested,
+        requestedFrom,
+      })),
+    ).toEqual([
+      { number: 1, requested: true, requestedFrom: [] },
+      // Reviewed already: stays quiet when first seen, but says who is asked now
+      { number: 2, requested: false, requestedFrom: ["acme/backend"] },
+      { number: 3, requested: true, requestedFrom: ["carol"] },
+    ]);
   });
 });

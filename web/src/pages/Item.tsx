@@ -416,6 +416,7 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
       "approvedBy",
       "myReview",
       "author",
+      "requestedFrom",
       "reasons",
       "outdated",
       "manual",
@@ -863,6 +864,11 @@ export const Item = ({ id, onDone }: { id: string; onDone: () => void }) => {
               <span>
                 <Avatar login={item.author} size={16} />
                 {item.author}
+              </span>
+            )}
+            {item.requestedFrom.length > 0 && (
+              <span title="Asked to review it, in a GitHub team you watch">
+                for {item.requestedFrom.map((who) => `@${who}`).join(", ")}
               </span>
             )}
             {item.branch && (

@@ -18,7 +18,10 @@ import {
 import {
   getPullDiff,
   getRepository,
+  getTeam,
   getViewer,
+  listTeamMembers,
+  listTeams as listGithubTeams,
   searchRepositories,
 } from "../github/client";
 import {
@@ -376,6 +379,7 @@ const { listener, subscriptionServer } = server()({
   GithubConnection: {},
   LinearConnection: {},
   Connections: {},
+  GithubTeam: {},
   LinearTeam: {},
   Guideline: {},
   GuidelineProposal: {
@@ -414,6 +418,26 @@ const { listener, subscriptionServer } = server()({
         await requireSetting(SETTINGS.githubToken, "GitHub"),
         args?.search,
       ),
+    githubTeams: () =>
+      db.githubTeam.findMany({
+        orderBy: [{ organization: "asc" }, { slug: "asc" }],
+      }),
+    availableGithubTeams: async (args) => {
+      const needle = args?.search?.toLowerCase().trim();
+      const teams = await listGithubTeams(
+        await requireSetting(SETTINGS.githubToken, "GitHub"),
+      );
+      return teams
+        .filter(
+          (team) =>
+            !needle ||
+            `${team.organization}/${team.slug} ${team.name}`
+              .toLowerCase()
+              .includes(needle),
+        )
+        .map((team) => `${team.organization}/${team.slug}`)
+        .sort();
+    },
     linearTeams: () =>
       db.linearTeam.findMany({
         orderBy: { key: "asc" },
@@ -528,6 +552,43 @@ const { listener, subscriptionServer } = server()({
         recursive: true,
         force: true,
       });
+      return true;
+    },
+
+    addGithubTeam: async ({ fullName }) => {
+      const match = fullName
+        .trim()
+        .match(
+          /^(?:.*github\.com\/orgs\/)?@?([\w.-]+)\/(?:teams\/)?([\w.-]+)\/?$/,
+        );
+      if (!match) throw new Error("Expected the team as org/team");
+      const token = await requireSetting(SETTINGS.githubToken, "GitHub");
+      const { organization, slug, name } = await getTeam(
+        token,
+        match[1],
+        match[2],
+      );
+      // The REST API shows a team without read:org, but polling reads it through GraphQL, which doesn't
+      await listTeamMembers(token, organization, slug);
+      const team = await db.githubTeam.upsert({
+        where: { organization_slug: { organization, slug } },
+        create: { organization, slug, name },
+        update: { name, enabled: true },
+      });
+      void pollNow();
+      return team;
+    },
+    updateGithubTeam: async ({ id, enabled }) => {
+      const team = await db.githubTeam.update({
+        where: { id },
+        data: { enabled },
+      });
+      void pollNow();
+      return team;
+    },
+    removeGithubTeam: async ({ id }) => {
+      await db.githubTeam.delete({ where: { id } });
+      void pollNow();
       return true;
     },
 

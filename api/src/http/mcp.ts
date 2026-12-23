@@ -36,6 +36,8 @@ const summary = (item: ItemRow) => ({
   repository: `${item.repository.owner}/${item.repository.name}`,
   identifier: item.identifier,
   manual: item.manual,
+  // A review found through a watched GitHub team: who of it is asked, since the user isn't
+  requestedFrom: item.requestedFrom,
   reasons: item.reasons.filter((reason) => reason !== OUTDATED),
   outdated: item.reasons.includes(OUTDATED),
   error: item.error,

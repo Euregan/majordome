@@ -42,6 +42,19 @@ model LinearTeam {
   repository   Repository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
 }
 
+// A GitHub team whose review requests are watched: someone else's PR in a watched repository that asks
+// the team, or one of its members, for a review is reviewed like one that asks the user
+model GithubTeam {
+  id           String   @id @default(cuid())
+  organization String
+  slug         String
+  name         String
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@unique([organization, slug])
+}
+
 enum WorkItemKind {
   AUTHORED_PR
   REVIEW_REQUEST
@@ -95,37 +108,40 @@ model GuidelineProposal {
 }
 
 model WorkItem {
-  id           String         @id @default(cuid())
-  kind         WorkItemKind
+  id            String         @id @default(cuid())
+  kind          WorkItemKind
   // PR number (as a string) or Linear issue id
-  externalId   String
-  repositoryId String
-  repository   Repository     @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
-  title        String
-  url          String
+  externalId    String
+  repositoryId  String
+  repository    Repository     @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  title         String
+  url           String
   // Linear identifier (ENG-123), for triage issues
-  identifier   String?
-  branch       String?
-  baseBranch   String?
-  headSha      String?
-  status       WorkItemStatus @default(WATCHING)
+  identifier    String?
+  branch        String?
+  baseBranch    String?
+  headSha       String?
+  status        WorkItemStatus @default(WATCHING)
   // Hash of the last state Claude was run on; a new hash means something changed
-  fingerprint  String?
+  fingerprint   String?
   // Latest snapshot from GitHub/Linear (see github/watch.ts, linear/watch.ts)
-  snapshot     Json
+  snapshot      Json
   // Why the current run was started, e.g. "2 unresolved threads, CI failing"
-  reasons      String[]
+  reasons       String[]
   // The structured output of the last successful run, edited by the user before approving
-  proposal     Json?
+  proposal      Json?
   // Instructions for the next run, from the user ("Ask Claude to revise")
-  feedback     String?
-  error        String?
+  feedback      String?
+  error         String?
+  // A review request found through watched GitHub teams rather than one asking the user: who of them
+  // is asked, teams as org/slug and members by login. Empty when the user is asked, or reviewed it
+  requestedFrom String[]       @default([])
   // Added by hand (web app or MCP) rather than found by the watcher: fetched on its own
   // every poll, and only closed when the PR or issue itself is
-  manual       Boolean        @default(false)
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
-  runs         Run[]
+  manual        Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  runs          Run[]
 
   @@unique([kind, repositoryId, externalId])
 }
