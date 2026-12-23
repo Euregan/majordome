@@ -8,6 +8,7 @@ import {
   proposalStarted,
   ruleProposals,
   toProposal,
+  unescapeOutput,
 } from "../proposal";
 
 describe("proposalFromClaude", () => {
@@ -370,5 +371,34 @@ describe("ruleProposals", () => {
       },
     ]);
     expect(ruleProposals({ summary: "No rules" })).toEqual([]);
+  });
+});
+
+describe("unescapeOutput", () => {
+  it("repairs the texts Claude escaped twice, anywhere in its output", () => {
+    expect(
+      unescapeOutput({
+        summary: 'Fixed it.\\n\\n**Cause:** the \\"admin\\" check\\n- one',
+        replies: [{ body: "Done.\\nSee `a\\\\b`", resolve: true }],
+        reviewEvent: null,
+      }),
+    ).toEqual({
+      summary: 'Fixed it.\n\n**Cause:** the "admin" check\n- one',
+      replies: [{ body: "Done.\nSee `a\\b`", resolve: true }],
+      reviewEvent: null,
+    });
+  });
+
+  it("leaves the texts Claude wrote as meant", () => {
+    const output = {
+      // Real line breaks, beside a `\n` in code
+      summary: "Split on `\\n`.\n\nDone.",
+      // One line, with a `\n` in code and a quote
+      commitMessage: 'fix: split on "\\n"',
+      // One line, with a `\n` only in code
+      reviewBody: "Use `split('\\n')` here",
+      prBody: "No escapes at all",
+    };
+    expect(unescapeOutput(output)).toEqual(output);
   });
 });

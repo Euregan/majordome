@@ -28,6 +28,7 @@ import {
   approvers,
   canMerge,
   ciRunning,
+  failingChecks,
   lastReview,
   needsReviewer,
   pendingComments,
@@ -36,7 +37,11 @@ import {
   type PullSnapshot,
 } from "../github/pulls";
 import { dismissGuidelineProposal, saveGuidelineProposal } from "../guidelines";
-import { getLinearViewer, listTeams } from "../linear/client";
+import {
+  getLinearViewer,
+  listTeams,
+  type IssueSnapshot,
+} from "../linear/client";
 import { itemPageChanged, live } from "../live";
 import { repoDir, worktreeDir } from "../paths";
 import { toProposal } from "../proposal";
@@ -231,6 +236,36 @@ const { listener, subscriptionServer } = server()({
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
       return approvers(snapshot);
     },
+    signals: async (item) => {
+      const none = {
+        threads: 0,
+        comments: 0,
+        failingChecks: [] as Array<string>,
+        conflicting: false,
+        priority: null as string | null,
+      };
+      if (item.kind === "TRIAGE_ISSUE") {
+        const { snapshot } = item as unknown as { snapshot: IssueSnapshot };
+        return {
+          ...none,
+          priority:
+            snapshot.priority === "No priority" ? null : snapshot.priority,
+        };
+      }
+      if (item.kind !== "AUTHORED_PR") return none;
+      const { snapshot } = item as unknown as { snapshot: PullSnapshot };
+      const login = (await getSetting(SETTINGS.githubLogin)) ?? "";
+      return {
+        threads: pendingThreads(snapshot, login).length,
+        comments: pendingComments(snapshot, login).length,
+        failingChecks: failingChecks(
+          snapshot,
+          item.repository.ignoredChecks,
+        ).map((check) => check.name),
+        conflicting: snapshot.mergeable === "CONFLICTING",
+        priority: null,
+      };
+    },
     myReview: async (item) => {
       if (item.kind !== "REVIEW_REQUEST") return undefined;
       const { snapshot } = item as unknown as { snapshot: PullSnapshot };
@@ -407,6 +442,7 @@ const { listener, subscriptionServer } = server()({
   Proposal: {},
   FileDiff: {},
   DiffStat: {},
+  Signals: {},
   RunEvent: {},
 })({
   Query: {

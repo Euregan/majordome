@@ -130,6 +130,20 @@ type Reply {
   guidelineIds: [ID!]!
 }
 
+"What an item is waiting on, from its latest GitHub or Linear state: all zero, false or null for a review request"
+type Signals {
+  "Your PR's unresolved review threads whose last word isn't yours"
+  threads: Int!
+  "Comments from people in your PR's conversation since you last commented"
+  comments: Int!
+  "Your PR's failing CI checks, besides the ignored ones"
+  failingChecks: [String!]!
+  "Your PR conflicts with its base branch"
+  conflicting: Boolean!
+  "A triage issue's Linear priority: Urgent, High, Medium or Low; null when it has none"
+  priority: String
+}
+
 "A comment in a review thread of one of your PRs"
 type PullComment {
   author: String!
@@ -280,6 +294,8 @@ type WorkItem {
   "A review request found through the GitHub teams you watch rather than one asking you: who of them is asked, teams as org/slug and members by login. Empty when you are asked, or reviewed it"
   requestedFrom: [String!]!
   reasons: [String!]!
+  "What the item is waiting on now, as data: `reasons` says it in words, as of when Claude was last asked"
+  signals: Signals!
   "There was new activity on GitHub or Linear after you started on the proposal, so Claude did not re-run"
   outdated: Boolean!
   "Added by hand rather than found by the watcher"

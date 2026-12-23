@@ -55,6 +55,8 @@ export type IssueSnapshot = {
   comments: Array<{ author: string; body: string; createdAt: string }>;
   attachments: Array<{ title: string; url: string }>;
   updatedAt: string;
+  // Not from Linear: set once approving the fix opened its PR, which closes the item for good
+  pullRequestUrl?: string;
 };
 
 type RawIssue = {

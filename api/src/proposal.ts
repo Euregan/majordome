@@ -34,6 +34,33 @@ export type Proposal = {
   guidelineIds: Array<string>;
 };
 
+/**
+ * Claude's structured output, with any text it escaped twice repaired. Now and then a long field comes back
+ * with its line breaks and quotes as `\n` and `\"`, which would show as such. Such a text has no real line
+ * break, has `\n` outside code, and reads as the inside of a JSON string: one Claude wrote as meant has an
+ * unescaped quote, or its `\n` only in code, like a comment about `split('\n')`.
+ */
+export const unescapeOutput = (value: unknown): unknown => {
+  if (typeof value === "string") {
+    if (
+      value.includes("\n") ||
+      !value.replace(/`[^`]*`/g, "").includes("\\n")
+    )
+      return value;
+    try {
+      return JSON.parse(`"${value}"`) as string;
+    } catch {
+      return value;
+    }
+  }
+  if (Array.isArray(value)) return value.map(unescapeOutput);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, unescapeOutput(entry)]),
+    );
+  return value;
+};
+
 const string = (value: unknown) => (typeof value === "string" ? value : null);
 const array = (value: unknown) =>
   Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [];

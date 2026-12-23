@@ -159,7 +159,7 @@ export const approve = async (id: string) => {
           snapshot: {
             ...issue,
             pullRequestUrl: pull.html_url,
-          } as unknown as Prisma.InputJsonValue,
+          } satisfies IssueSnapshot as unknown as Prisma.InputJsonValue,
         },
       });
       const linearTeam = await db.linearTeam.findUnique({
@@ -180,11 +180,17 @@ export const approve = async (id: string) => {
             `Opened ${pull.html_url}, but couldn't request a review from the ${team} team: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
+      // The PR carries on as an item of its own, whose runs check out the same branch: git refuses a branch checked out in another worktree
+      await removeWorktree(id, item.repository).catch(console.error);
     }
 
     const updated = await db.workItem.update({
       where: { id },
-      data: { status: "DONE", reasons: [], error: reviewRequestError },
+      data: {
+        status: item.kind === "TRIAGE_ISSUE" ? "CLOSED" : "DONE",
+        reasons: [],
+        error: reviewRequestError,
+      },
     });
     // Pick up the new state (pushed commit, replied threads) right away
     void pollNow();

@@ -26,6 +26,7 @@ import {
   proposalFromClaude,
   ruleProposals,
   toProposal,
+  unescapeOutput,
   type RuleProposal,
 } from "../proposal";
 import { getSetting, SETTINGS } from "../settings";
@@ -291,7 +292,7 @@ const answer = async (
         data: { costUsd: message.total_cost_usd },
       });
       if (message.subtype === "success" && !message.is_error)
-        output = message.structured_output ?? null;
+        output = unescapeOutput(message.structured_output ?? null);
       else failure = `Claude stopped: ${message.subtype}`;
     }
     if (!output) throw new Error(failure ?? "Claude returned nothing");
@@ -496,7 +497,7 @@ export const runClaude = async (
           data: { costUsd: message.total_cost_usd },
         });
         if (message.subtype === "success" && !message.is_error)
-          output = message.structured_output ?? null;
+          output = unescapeOutput(message.structured_output ?? null);
         else
           failure = `Claude stopped: ${message.subtype}${"result" in message ? ` ${message.result}` : ""}`;
       }

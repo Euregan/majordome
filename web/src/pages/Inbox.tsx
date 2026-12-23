@@ -4,9 +4,25 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "wouter";
-import { BellDot, GitMerge, Plus, RefreshCw } from "lucide-react";
+import {
+  BellDot,
+  Check,
+  CircleX,
+  FileDiff,
+  Flag,
+  GitMerge,
+  MessageCircle,
+  MessagesSquare,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  TriangleAlert,
+  Users,
+} from "lucide-react";
 import {
   useAddItemMutation,
   useConnectionsQuery,
@@ -17,10 +33,11 @@ import { Status } from "../components/Status";
 import { Avatar } from "../components/Avatar";
 import { KindIcon } from "../components/Kind";
 import {
+  compactNumber,
   DISPLAY_KIND_LABELS,
   displayKind,
   plural,
-  reviewSize,
+  statusBadge,
   timeAgo,
   type DisplayKind,
 } from "../labels";
@@ -236,7 +253,15 @@ const useInboxItems = (all: boolean) =>
       "url",
       "number",
       "identifier",
-      "reasons",
+      {
+        signals: [
+          "threads",
+          "comments",
+          "failingChecks",
+          "conflicting",
+          "priority",
+        ],
+      },
       "outdated",
       "error",
       "activityAt",
@@ -250,12 +275,7 @@ const useInboxItems = (all: boolean) =>
       "requestedFrom",
       { repository: ["owner", "name"] },
       {
-        proposal: [
-          "summary",
-          "reviewEvent",
-          { replies: ["threadId"] },
-          { reviewComments: ["removed"] },
-        ],
+        proposal: ["reviewEvent", { replies: ["threadId"] }],
       },
       { diffStat: ["files", "additions", "deletions"] },
       { pullStat: ["files", "additions", "deletions"] },
@@ -265,43 +285,176 @@ const useInboxItems = (all: boolean) =>
 
 type InboxItem = NonNullable<ReturnType<typeof useInboxItems>[2]>[number];
 
-// The summary's first line, without the markdown that would show as symbols
-const headline = (markdown: string) =>
-  markdown
-    .trim()
-    .split("\n")[0]
-    .replace(/^#+\s*/, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*|`/g, "");
+/** A diff's size, compact past a thousand lines */
+const LineCounts = ({
+  stat,
+  colored,
+}: {
+  stat: { files: number; additions: number; deletions: number };
+  colored: boolean;
+}) => (
+  <span className={style.counts}>
+    <span className={colored ? style.additions : undefined}>
+      +{compactNumber(stat.additions)}
+    </span>{" "}
+    <span className={colored ? style.deletions : undefined}>
+      −{compactNumber(stat.deletions)}
+    </span>
+  </span>
+);
 
-/** What Claude prepared, so an easy proposal stands out from a heavy one */
+const VERDICTS = {
+  APPROVE: { label: "Approve", className: style.additions },
+  REQUEST_CHANGES: { label: "Request changes", className: style.deletions },
+  COMMENT: { label: "Comment", className: undefined },
+};
+
+/** What Claude prepared, in a word or a number, so an easy proposal stands out from a heavy one: the item has the rest */
 const ProposalLine = ({ item }: { item: InboxItem }) => {
   const { proposal, diffStat } = item;
   if (!proposal) return null;
+  const verdict =
+    item.kind === "REVIEW_REQUEST" && proposal.reviewEvent
+      ? VERDICTS[proposal.reviewEvent]
+      : null;
+  const changed = diffStat !== null && diffStat.files > 0;
+  const replies = item.kind === "AUTHORED_PR" ? proposal.replies.length : 0;
+  // A fix that changed nothing, with nothing to post, has nothing to show here
+  if (!verdict && !changed && replies === 0) return null;
   return (
     <div className={style.proposal}>
-      {diffStat && diffStat.files > 0 && (
-        <span title={plural(diffStat.files, "file", "files")}>
-          <span className={style.additions}>+{diffStat.additions}</span>{" "}
-          <span className={style.deletions}>−{diffStat.deletions}</span>
-        </span>
-      )}
-      {item.kind === "AUTHORED_PR" && proposal.replies.length > 0 && (
-        <span>{plural(proposal.replies.length, "reply", "replies")}</span>
-      )}
-      {item.kind === "REVIEW_REQUEST" && (
-        <span>
-          {reviewSize(
-            proposal.reviewEvent,
-            proposal.reviewComments.filter((comment) => !comment.removed)
-              .length,
-          )}
-        </span>
-      )}
-      <span className={style.summary}>{headline(proposal.summary)}</span>
+      <Sparkles size={12} className={style.claude} aria-label="Claude" />
+      {changed && <LineCounts stat={diffStat} colored />}
+      {replies > 0 && <span>{plural(replies, "reply", "replies")}</span>}
+      {verdict && <span className={verdict.className}>{verdict.label}</span>}
     </div>
   );
 };
+
+/**
+ * Names what it wraps the moment the pointer is on it: a face says who it is without a click.
+ * Above the row's link, which covers the row, so it links to the item too. The name goes in a
+ * portal, as the row's lines clip what overflows them.
+ */
+const Named = ({
+  name,
+  href,
+  children,
+}: {
+  name: string;
+  href: string;
+  children: ReactNode;
+}) => {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <Link
+      href={href}
+      tabIndex={-1}
+      className={style.named}
+      onPointerEnter={(event) => {
+        // A tap opens the item: there's no hover to name it on
+        if (event.pointerType === "touch") return;
+        const box = event.currentTarget.getBoundingClientRect();
+        setAt({ x: box.left + box.width / 2, y: box.top });
+      }}
+      onPointerLeave={() => setAt(null)}
+    >
+      {children}
+      {at &&
+        createPortal(
+          <span
+            role="tooltip"
+            className={style.tooltip}
+            style={{ left: at.x, top: at.y }}
+          >
+            {name}
+          </span>,
+          document.body,
+        )}
+    </Link>
+  );
+};
+
+/** A few people (logins) by their faces and teams (org/slug) by their names, each named in full on hover */
+const People = ({
+  who,
+  lead,
+  href,
+}: {
+  who: Array<string>;
+  lead: ReactNode;
+  href: string;
+}) => {
+  const teams = who.filter((name) => name.includes("/"));
+  const people = who.filter((name) => !name.includes("/"));
+  const hidden = people.slice(3);
+  return (
+    <span className={style.people}>
+      {lead}
+      {teams.map((team) => (
+        <Named key={team} name={team} href={href}>
+          <span className={style.team}>
+            <Users size={12} />
+            {team.split("/")[1]}
+          </span>
+        </Named>
+      ))}
+      {people.length > 0 && (
+        <span className={style.faces}>
+          {people.slice(0, 3).map((login) => (
+            <Named key={login} name={login} href={href}>
+              <Avatar login={login} size={16} named={false} />
+            </Named>
+          ))}
+          {hidden.length > 0 && (
+            <Named name={hidden.join(", ")} href={href}>
+              <span className={style.more}>+{hidden.length}</span>
+            </Named>
+          )}
+        </span>
+      )}
+    </span>
+  );
+};
+
+/** What the item is waiting on, in a word each */
+const SignalChips = ({ signals }: { signals: InboxItem["signals"] }) => (
+  <>
+    {signals.threads > 0 && (
+      <span className={style.chip}>
+        <MessagesSquare size={12} />
+        {plural(signals.threads, "thread", "threads")}
+      </span>
+    )}
+    {signals.comments > 0 && (
+      <span className={style.chip}>
+        <MessageCircle size={12} />
+        {plural(signals.comments, "comment", "comments")}
+      </span>
+    )}
+    {signals.failingChecks.length > 0 && (
+      <span className={style.negativeChip}>
+        <CircleX size={12} /> CI failing
+      </span>
+    )}
+    {signals.conflicting && (
+      <span className={style.warningChip}>
+        <TriangleAlert size={12} /> Conflicts
+      </span>
+    )}
+    {signals.priority && (
+      <span
+        className={
+          ["Urgent", "High"].includes(signals.priority)
+            ? style.warningChip
+            : style.chip
+        }
+      >
+        <Flag size={12} /> {signals.priority}
+      </span>
+    )}
+  </>
+);
 
 const Row = ({
   item,
@@ -311,81 +464,112 @@ const Row = ({
   item: InboxItem;
   section: Section;
   selected: boolean;
-}) => (
-  <div data-row={item.id} className={selected ? style.selectedRow : style.row}>
-    <div className={style.leading}>
-      <KindIcon kind={displayKind(item)} />
-      <span className={style.avatarSlot}>
-        {item.author && <Avatar login={item.author} />}
-      </span>
-    </div>
-    <div className={style.main}>
-      <div className={style.titleLine}>
-        <Link
-          href={`/items/${item.id}`}
-          className={style.title}
-          aria-current={selected ? "page" : undefined}
-        >
-          {item.title}
-        </Link>
-        {item.outdated && (
-          <span className={`${ui.warningBadge} ${style.newActivity}`}>
-            <BellDot size={12} /> New activity
-          </span>
-        )}
+}) => {
+  const badge = statusBadge(item);
+  // Said by the status badge on an idle PR; a section of busy ones would hide it
+  const changesRequested =
+    item.kind === "AUTHORED_PR" &&
+    item.reviewDecision === "CHANGES_REQUESTED" &&
+    (badge.status === section.implied || badge.label !== "Changes requested");
+  const href = `/items/${item.id}`;
+  const approved =
+    item.kind === "AUTHORED_PR" && item.reviewDecision === "APPROVED";
+
+  return (
+    <div
+      data-row={item.id}
+      className={selected ? style.selectedRow : style.row}
+    >
+      <div className={style.leading}>
+        <KindIcon kind={displayKind(item)} />
+        <span className={style.avatarSlot}>
+          {item.author && (
+            <Named name={item.author} href={href}>
+              <Avatar login={item.author} named={false} />
+            </Named>
+          )}
+        </span>
       </div>
-      <div className={style.meta}>
-        {item.repository.name}
-        {item.kind === "TRIAGE_ISSUE"
-          ? ` · ${item.identifier}, no PR yet`
-          : ` #${item.number}`}
-        {item.requestedFrom.length > 0 &&
-          ` · for ${item.requestedFrom.map((who) => `@${who}`).join(", ")}`}
-        {item.pullStat && (
-          <span title={plural(item.pullStat.files, "file", "files")}>
-            {" · "}
-            <span className={style.additions}>
-              +{item.pullStat.additions}
-            </span>{" "}
-            <span className={style.deletions}>−{item.pullStat.deletions}</span>
-          </span>
-        )}
-        {item.kind === "AUTHORED_PR" && (
-          <>
-            {item.reviewDecision === "CHANGES_REQUESTED" &&
-              " · changes requested"}
-            {item.approvedBy.length > 0
-              ? ` · approved by ${item.approvedBy.join(", ")}`
-              : item.reviewDecision === "APPROVED" && " · approved"}
-          </>
-        )}
-        {item.reasons.length > 0 && ` · ${item.reasons.join(" · ")}`}
-        {item.status === "WATCHING" &&
-          item.proposal &&
-          " · Claude checked: nothing to do"}
-        {item.canMerge && !section.mergeable && " · mergeable now"}
-      </div>
-      {item.status === "READY" && <ProposalLine item={item} />}
-      <div className={style.badges}>
-        {item.canMerge && section.mergeable ? (
-          <a
-            className={style.merge}
-            href={item.url}
-            target="_blank"
-            rel="noreferrer"
-            title="Merge on GitHub"
+      <div className={style.main}>
+        <div className={style.titleLine}>
+          <Link
+            href={href}
+            className={style.title}
+            aria-current={selected ? "page" : undefined}
           >
-            <GitMerge size={12} /> Merge
-          </a>
-        ) : (
-          <Status item={item} implied={section.implied} />
-        )}
+            {item.title}
+          </Link>
+        </div>
+        <div className={style.facts}>
+          <span className={style.place}>
+            {item.repository.name}
+            {item.kind === "TRIAGE_ISSUE"
+              ? ` ${item.identifier}`
+              : ` #${item.number}`}
+          </span>
+          {item.pullStat && <LineCounts stat={item.pullStat} colored={false} />}
+          {item.requestedFrom.length > 0 && (
+            <People who={item.requestedFrom} lead="for" href={href} />
+          )}
+          {item.kind === "AUTHORED_PR" &&
+            (item.approvedBy.length > 0 ? (
+              <People
+                href={href}
+                who={item.approvedBy}
+                lead={
+                  <Check
+                    size={12}
+                    className={style.additions}
+                    aria-label="Approved by"
+                  />
+                }
+              />
+            ) : (
+              approved && (
+                <span className={style.people}>
+                  <Check size={12} className={style.additions} /> approved
+                </span>
+              )
+            ))}
+        </div>
+        <div className={style.badges}>
+          {item.canMerge && section.mergeable ? (
+            <a
+              className={style.merge}
+              href={item.url}
+              target="_blank"
+              rel="noreferrer"
+              title="Merge on GitHub"
+            >
+              <GitMerge size={12} /> Merge
+            </a>
+          ) : (
+            <Status item={item} implied={section.implied} />
+          )}
+          {item.outdated && (
+            <span className={ui.warningBadge}>
+              <BellDot size={12} /> New activity
+            </span>
+          )}
+          <SignalChips signals={item.signals} />
+          {changesRequested && (
+            <span className={style.negativeChip}>
+              <FileDiff size={12} /> Changes requested
+            </span>
+          )}
+          {item.canMerge && !section.mergeable && (
+            <span className={style.positiveChip}>
+              <GitMerge size={12} /> Mergeable
+            </span>
+          )}
+        </div>
+        {item.status === "READY" && <ProposalLine item={item} />}
+        {item.error && <div className={style.error}>{item.error}</div>}
       </div>
-      {item.error && <div className={style.error}>{item.error}</div>}
+      <span className={style.time}>{timeAgo(item.activityAt)}</span>
     </div>
-    <span className={style.time}>{timeAgo(item.activityAt)}</span>
-  </div>
-);
+  );
+};
 
 const Keys = ({ keys }: { keys: Array<string> }) => (
   <dt>

@@ -188,7 +188,15 @@ export const main = style({
   minWidth: 0,
 });
 
-export const titleLine = style({ fontSize: 14, lineHeight: titleHeight });
+// Two lines at most, so a long title doesn't push the row's facts out of line with the others
+export const titleLine = style({
+  fontSize: 14,
+  lineHeight: titleHeight,
+  display: "-webkit-box",
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+});
 
 export const title = style({
   fontWeight: 500,
@@ -210,23 +218,118 @@ globalStyle(`${title}:focus-visible::after`, {
   outline: `2px solid ${theme.color.foreground.active}`,
 });
 
-// No taller than the title line it sits in, so a title with it keeps the same line spacing
-export const newActivity = style({
-  marginLeft: theme.spacing.small,
-  lineHeight: "16px",
-  verticalAlign: "top",
-});
-
-export const meta = style({
+const meta = style({
   fontSize: 12,
   lineHeight: "18px",
   color: theme.color.foreground.subtle,
 });
 
+// Where the PR is, how big, and who: one line, whatever the row, so the eye finds each in place
+export const facts = style([
+  meta,
+  {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+  },
+]);
+
+export const place = style({ flexShrink: 0 });
+
+export const counts = style({
+  flexShrink: 0,
+  fontVariantNumeric: "tabular-nums",
+});
+
+export const people = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  minWidth: 0,
+});
+
+export const faces = style({ display: "inline-flex", gap: 2 });
+
+export const team = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 2,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+});
+
+export const more = style({ fontVariantNumeric: "tabular-nums" });
+
+// Above the row's link, so the pointer reaches it; a link to the same item itself
+export const named = style({
+  position: "relative",
+  zIndex: 1,
+  display: "inline-flex",
+  minWidth: 0,
+  color: "inherit",
+  textDecoration: "none",
+});
+
+// Shown and hidden at once: it follows the pointer across a row of faces, where any fade would lag
+export const tooltip = style({
+  position: "fixed",
+  zIndex: 100,
+  transform: "translate(-50%, calc(-100% - 6px))",
+  // In a portal, out of reach of the app font
+  fontFamily: theme.font.main,
+  padding: "2px 6px",
+  borderRadius: 4,
+  background: theme.color.foreground.default,
+  color: theme.color.background.card,
+  fontSize: 12,
+  lineHeight: "16px",
+  fontWeight: 500,
+  whiteSpace: "nowrap",
+  pointerEvents: "none",
+});
+
+// What the row is waiting on, in a word each: lighter than the status badge it follows
+export const chip = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  fontSize: 12,
+  lineHeight: "18px",
+  color: theme.color.foreground.subtle,
+  whiteSpace: "nowrap",
+});
+
+export const negativeChip = style([
+  chip,
+  { color: theme.color.foreground.negative },
+]);
+
+export const warningChip = style([
+  chip,
+  { color: theme.color.foreground.warning },
+]);
+
+export const positiveChip = style([
+  chip,
+  { color: theme.color.foreground.positive },
+]);
+
 export const proposal = style([
   meta,
-  { display: "flex", gap: theme.spacing.small, whiteSpace: "nowrap" },
+  {
+    display: "flex",
+    alignItems: "center",
+    gap: theme.spacing.small,
+    whiteSpace: "nowrap",
+  },
 ]);
+
+export const claude = style({
+  flexShrink: 0,
+  color: theme.color.foreground.active,
+});
 
 export const additions = style({
   color: theme.color.foreground.positive,
@@ -238,18 +341,12 @@ export const deletions = style({
   fontVariantNumeric: "tabular-nums",
 });
 
-export const summary = style({
-  minWidth: 0,
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  color: theme.color.foreground.default,
-});
-
 export const badges = style({
   display: "flex",
   flexWrap: "wrap",
   alignItems: "center",
-  gap: theme.spacing.small,
+  columnGap: 10,
+  rowGap: 4,
   marginTop: 2,
   selectors: { "&:empty": { display: "none" } },
 });

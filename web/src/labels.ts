@@ -160,6 +160,15 @@ export const reviewSize = (
     .filter(Boolean)
     .join(", ");
 
+const COMPACT = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/** 1118 as 1.1k: line counts read at a glance, the exact ones are a hover away */
+export const compactNumber = (value: number) =>
+  COMPACT.format(value).toLowerCase();
+
 export const timeAgo = (date: Date) => {
   const seconds = Math.round((Date.now() - date.getTime()) / 1000);
   if (seconds < 60) return "just now";

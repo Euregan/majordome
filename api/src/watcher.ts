@@ -164,6 +164,14 @@ const observe = async (o: Observation) => {
       data: { manual: true },
     });
   }
+  // The fix's PR, open since its approval, is followed as an item of its own, even while the issue is still in triage. Adding it by hand reopens it
+  if (
+    existing.kind === "TRIAGE_ISSUE" &&
+    existing.status === "CLOSED" &&
+    (existing.snapshot as unknown as IssueSnapshot).pullRequestUrl &&
+    !o.manual
+  )
+    return false;
 
   const changed = changedSince(existing.fingerprint, o.fingerprint);
   if (!changed && existing.fingerprint !== o.fingerprint) {

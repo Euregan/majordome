@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { theme } from "../theme.css";
 
-/** A GitHub user's avatar, with their initial as a fallback */
-export const Avatar = ({ login, size = 20 }: { login: string; size?: number }) => {
+/** A GitHub user's avatar, with their initial as a fallback. `named` names it on hover, after the browser's delay */
+export const Avatar = ({ login, size = 20, named = true }: { login: string; size?: number; named?: boolean }) => {
   const [failed, setFailed] = useState(false);
   const common = { width: size, height: size, borderRadius: "50%", flexShrink: 0, verticalAlign: "middle" } as const;
 
   if (failed) {
     return (
       <span
-        title={login}
+        title={named ? login : undefined}
         style={{
           ...common,
           display: "inline-flex",
@@ -30,7 +30,7 @@ export const Avatar = ({ login, size = 20 }: { login: string; size?: number }) =
     <img
       src={`https://github.com/${encodeURIComponent(login)}.png?size=${size * 2}`}
       alt={login}
-      title={login}
+      title={named ? login : undefined}
       loading="lazy"
       style={{ ...common, background: theme.color.background.track }}
       onError={() => setFailed(true)}
