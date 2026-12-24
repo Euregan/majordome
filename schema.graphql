@@ -351,6 +351,24 @@ input ReviewCommentInput {
   guidelineIds: [ID!]!
 }
 
+"A guideline from an export file. Its repository is named rather than referenced, so the file works on another install"
+input GuidelineImport {
+  title: String!
+  body: String!
+  kind: WorkItemKind
+  "owner/name; every repository when null"
+  repository: String
+  enabled: Boolean!
+}
+
+type GuidelineImportResult {
+  imported: Int!
+  "Already there with the same title, body and scope"
+  duplicates: Int!
+  "The repositories of the guidelines left out because they are not watched here"
+  unknownRepositories: [String!]!
+}
+
 input ProposalInput {
   summary: String!
   commitMessage: String
@@ -424,6 +442,8 @@ type Mutation {
     enabled: Boolean!
   ): Guideline!
   deleteGuideline(id: ID!): Boolean!
+  "Adds the guidelines of an export file, leaving out the ones already there and the ones for repositories not watched here"
+  importGuidelines(guidelines: [GuidelineImport!]!): GuidelineImportResult!
   "Saves a rule Claude proposed, as you edited it: adds the guideline, or rewrites the one it is about"
   saveGuidelineProposal(
     id: ID!

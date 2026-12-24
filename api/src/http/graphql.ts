@@ -36,7 +36,11 @@ import {
   type Comment,
   type PullSnapshot,
 } from "../github/pulls";
-import { dismissGuidelineProposal, saveGuidelineProposal } from "../guidelines";
+import {
+  dismissGuidelineProposal,
+  importGuidelines,
+  saveGuidelineProposal,
+} from "../guidelines";
 import {
   getLinearViewer,
   listTeams,
@@ -417,6 +421,7 @@ const { listener, subscriptionServer } = server()({
   GithubTeam: {},
   LinearTeam: {},
   Guideline: {},
+  GuidelineImportResult: {},
   GuidelineProposal: {
     workItem: (proposal) =>
       db.workItem.findFirstOrThrow({
@@ -664,6 +669,7 @@ const { listener, subscriptionServer } = server()({
       await db.guideline.delete({ where: { id } });
       return true;
     },
+    importGuidelines: ({ guidelines }) => importGuidelines(guidelines),
     saveGuidelineProposal: ({ id, title, body, kind, repositoryId }) =>
       saveGuidelineProposal(id, {
         title,
